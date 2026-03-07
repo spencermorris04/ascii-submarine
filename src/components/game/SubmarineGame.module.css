@@ -1,0 +1,865 @@
+/* ─── Shell ─────────────────────────────────────────────────────────────────── */
+
+.pageShell {
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at top, rgba(89, 255, 168, 0.1), transparent 36%),
+    radial-gradient(circle at bottom, rgba(0, 173, 132, 0.1), transparent 38%),
+    linear-gradient(180deg, #04110d 0%, #020806 60%, #010403 100%);
+}
+
+.backgroundGlow {
+  position: absolute;
+  inset: -20%;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(92, 255, 192, 0.04) 0,
+      rgba(92, 255, 192, 0.04) 1px,
+      transparent 2px,
+      transparent 5px
+    ),
+    radial-gradient(circle at center, rgba(32, 211, 135, 0.14), transparent 45%);
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+/* ─── Too-small guard ───────────────────────────────────────────────────────── */
+
+.tooSmall {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 2rem;
+  background: rgba(1, 4, 3, 0.97);
+  color: rgba(174, 255, 223, 0.7);
+  text-align: center;
+}
+
+.tooSmall strong {
+  display: block;
+  font-size: 1.1rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #8cffb7;
+}
+
+.tooSmall p {
+  font-size: 0.82rem;
+  letter-spacing: 0.1em;
+  opacity: 0.7;
+}
+
+/* ─── Cockpit ────────────────────────────────────────────────────────────────── */
+
+.cockpit {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 0.4rem;
+  padding: 0.5rem;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+/* ─── Top bar ─────────────────────────────────────────────────────────────── */
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid rgba(133, 255, 196, 0.22);
+  background: rgba(2, 14, 10, 0.78);
+  box-shadow: inset 0 0 0 1px rgba(172, 255, 212, 0.06);
+  backdrop-filter: blur(10px);
+}
+
+.topTitle {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.kicker {
+  color: rgba(174, 255, 223, 0.5);
+  font-size: 0.7rem;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.topTitle h1 {
+  font-size: clamp(0.9rem, 1.6vw, 1.4rem);
+  line-height: 1;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.topMeta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.phaseTag {
+  padding: 0.28rem 0.6rem;
+  border: 1px solid rgba(133, 255, 196, 0.22);
+  color: rgba(191, 255, 226, 0.6);
+  font-size: 0.68rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+/* ─── Main grid ───────────────────────────────────────────────────────────── */
+
+.mainGrid {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 2.8fr) minmax(0, 1.9fr) minmax(220px, 1.1fr);
+  gap: 0.4rem;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ─── Shared panel chrome ─────────────────────────────────────────────────── */
+
+.sensorPanel,
+.terminalPanel,
+.rightPanel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid rgba(133, 255, 196, 0.22);
+  background: rgba(2, 14, 10, 0.78);
+  box-shadow:
+    inset 0 0 0 1px rgba(172, 255, 212, 0.06),
+    0 0 40px rgba(39, 177, 124, 0.12);
+  backdrop-filter: blur(10px);
+}
+
+.panelHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.14);
+  color: rgba(191, 255, 226, 0.78);
+  font-size: 0.7rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.panelHeaderRight {
+  color: rgba(191, 255, 226, 0.5);
+  font-size: 0.66rem;
+  letter-spacing: 0.12em;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* ─── Depth gauge ──────────────────────────────────────────────────────────── */
+
+.depthGauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid rgba(133, 255, 196, 0.22);
+  background: rgba(2, 14, 10, 0.78);
+  box-shadow:
+    inset 0 0 0 1px rgba(172, 255, 212, 0.06),
+    0 0 40px rgba(39, 177, 124, 0.12);
+  backdrop-filter: blur(10px);
+  padding: 0.5rem 0;
+}
+
+.depthGaugeTitle {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 0.58rem;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: rgba(191, 255, 226, 0.5);
+  margin-bottom: 0.75rem;
+  flex-shrink: 0;
+}
+
+.depthGaugeTrack {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  align-items: center;
+  width: 100%;
+  position: relative;
+}
+
+.depthGaugeTrack::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 6%;
+  bottom: 6%;
+  width: 1px;
+  background: rgba(133, 255, 196, 0.18);
+  transform: translateX(-50%);
+}
+
+.depthNode {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  position: relative;
+  z-index: 1;
+  padding: 0.25rem 0;
+}
+
+.depthNodeArrow {
+  font-size: 0.6rem;
+  color: rgba(133, 255, 196, 0.28);
+  line-height: 1;
+}
+
+.depthNodeLabel {
+  font-size: 0.56rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(133, 255, 196, 0.36);
+  line-height: 1;
+}
+
+.depthNodeM {
+  font-size: 0.5rem;
+  letter-spacing: 0.06em;
+  color: rgba(133, 255, 196, 0.24);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.depthNodeActive .depthNodeArrow {
+  color: #8cffb7;
+  text-shadow: 0 0 6px rgba(114, 255, 176, 0.9);
+}
+
+.depthNodeActive .depthNodeLabel {
+  color: #8cffb7;
+  text-shadow: 0 0 5px rgba(114, 255, 176, 0.7);
+}
+
+.depthNodeActive .depthNodeM {
+  color: rgba(140, 255, 183, 0.72);
+}
+
+/* ─── Sensor panel ─────────────────────────────────────────────────────────── */
+
+.sensorDisplay {
+  position: relative;
+  flex: 1;
+  margin: 0;
+  padding: 0.75rem;
+  overflow: hidden;
+  color: #8cffb7;
+  font-size: clamp(0.44rem, 0.72vw, 0.86rem);
+  line-height: 1;
+  text-shadow:
+    0 0 5px rgba(114, 255, 176, 0.82),
+    0 0 16px rgba(44, 181, 117, 0.32);
+  white-space: pre;
+  min-height: 0;
+}
+
+.sensorDisplay::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(142, 255, 208, 0.04), transparent 28%),
+    repeating-linear-gradient(
+      180deg,
+      rgba(133, 255, 196, 0.05) 0,
+      rgba(133, 255, 196, 0.05) 1px,
+      transparent 2px,
+      transparent 4px
+    );
+  pointer-events: none;
+}
+
+.periscope {
+  color: #a7ffd1;
+}
+
+.sensorFooter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid rgba(133, 255, 196, 0.14);
+  color: rgba(207, 255, 232, 0.65);
+  font-size: 0.7rem;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.sensorFooterTarget {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toggleGroup {
+  display: flex;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.toggleGroup button {
+  padding: 0.38rem 0.65rem;
+  border: 1px solid rgba(145, 255, 204, 0.28);
+  background: rgba(8, 28, 21, 0.9);
+  color: inherit;
+  font: inherit;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.toggleGroup button:hover,
+.activeToggle {
+  background: rgba(33, 107, 80, 0.95);
+  border-color: rgba(174, 255, 223, 0.48);
+}
+
+/* ─── Terminal panel ──────────────────────────────────────────────────────── */
+
+.terminalLog {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.65rem 0.75rem;
+  overflow: auto;
+  min-height: 0;
+}
+
+.terminalLine {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  gap: 0.65rem;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: rgba(199, 255, 226, 0.84);
+}
+
+.terminalSpeaker {
+  color: rgba(128, 255, 191, 0.52);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.68rem;
+  padding-top: 0.1em;
+}
+
+.captain {
+  color: rgba(226, 255, 241, 0.92);
+}
+
+.warning {
+  color: #edffb2;
+}
+
+.alert {
+  color: #ff9a9a;
+}
+
+.mystery {
+  color: #86ffd6;
+}
+
+.terminalForm {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.75rem;
+  border-top: 1px solid rgba(133, 255, 196, 0.14);
+  flex-shrink: 0;
+}
+
+.prompt {
+  color: #7dffba;
+  flex-shrink: 0;
+}
+
+.terminalInput {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.84rem;
+  outline: none;
+}
+
+.terminalInput::placeholder {
+  color: rgba(191, 255, 226, 0.28);
+}
+
+/* ─── Right panel ─────────────────────────────────────────────────────────── */
+
+.tabs {
+  display: flex;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.14);
+  flex-shrink: 0;
+}
+
+.tabBtn {
+  flex: 1;
+  padding: 0.45rem 0.25rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: rgba(180, 255, 220, 0.42);
+  font: inherit;
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 100ms ease, border-color 100ms ease;
+}
+
+.tabBtn:hover {
+  color: rgba(180, 255, 220, 0.7);
+}
+
+.tabBtnActive {
+  color: #8cffb7;
+  border-bottom-color: #8cffb7;
+}
+
+.tabContent {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+
+/* ─── Proximity tab ────────────────────────────────────────────────────────── */
+
+.proximityDisplay {
+  position: relative;
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  color: #8cffb7;
+  font-size: clamp(0.58rem, 0.75vw, 0.8rem);
+  line-height: 1;
+  text-shadow:
+    0 0 5px rgba(114, 255, 176, 0.82),
+    0 0 16px rgba(44, 181, 117, 0.32);
+  white-space: pre;
+}
+
+.proximityDisplay::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(133, 255, 196, 0.04) 0,
+      rgba(133, 255, 196, 0.04) 1px,
+      transparent 2px,
+      transparent 4px
+    );
+  pointer-events: none;
+}
+
+/* ─── Vitals tab ───────────────────────────────────────────────────────────── */
+
+.statusGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+  padding: 0.5rem;
+}
+
+.statusBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid rgba(145, 255, 204, 0.16);
+  background: rgba(5, 25, 18, 0.72);
+}
+
+.statusBlock span {
+  color: rgba(180, 255, 220, 0.5);
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.statusBlock strong {
+  font-size: 0.88rem;
+  letter-spacing: 0.06em;
+}
+
+.danger {
+  border-color: rgba(255, 155, 155, 0.44);
+  color: #ffd2d2;
+}
+
+/* ─── Mission / OBJ tab ───────────────────────────────────────────────────── */
+
+.missionTab {
+  padding: 0.5rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.missionRow {
+  padding: 0.55rem 0.65rem;
+  border: 1px solid rgba(145, 255, 204, 0.14);
+  background: rgba(2, 20, 14, 0.55);
+  font-size: 0.76rem;
+  letter-spacing: 0.08em;
+  color: rgba(197, 255, 225, 0.8);
+  line-height: 1.5;
+}
+
+.missionRow span {
+  display: block;
+  color: rgba(180, 255, 220, 0.48);
+  font-size: 0.62rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  margin-bottom: 0.25rem;
+}
+
+.endingBanner {
+  padding: 0.65rem;
+  border: 1px solid rgba(145, 255, 204, 0.24);
+  background: linear-gradient(90deg, rgba(28, 82, 60, 0.95), rgba(8, 31, 22, 0.95));
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+
+.endingBanner strong {
+  font-size: 0.8rem;
+  color: #8cffb7;
+}
+
+.endingBanner span {
+  font-size: 0.7rem;
+  color: rgba(197, 255, 225, 0.7);
+}
+
+/* ─── Keys tab ─────────────────────────────────────────────────────────────── */
+
+.keysTab {
+  padding: 0.5rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.keyRow {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  gap: 0.5rem;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.08);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.keyBind {
+  color: #8cffb7;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.keyDesc {
+  color: rgba(180, 255, 220, 0.6);
+  letter-spacing: 0.06em;
+}
+
+/* ─── Quick controls (right panel footer) ─────────────────────────────────── */
+
+.quickControls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+  padding: 0.45rem;
+  border-top: 1px solid rgba(133, 255, 196, 0.14);
+  flex-shrink: 0;
+}
+
+.quickControls button,
+.muteButton {
+  border: 1px solid rgba(145, 255, 204, 0.28);
+  background: rgba(8, 28, 21, 0.9);
+  color: inherit;
+  font: inherit;
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  padding: 0.42rem 0.25rem;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.muteButton {
+  padding: 0.42rem 0.75rem;
+  font-size: 0.68rem;
+}
+
+.quickControls button:hover,
+.muteButton:hover {
+  background: rgba(33, 107, 80, 0.95);
+  border-color: rgba(174, 255, 223, 0.48);
+}
+
+/* ─── Debug map overlay ───────────────────────────────────────────────────── */
+
+.debugOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(2, 8, 5, 0.93);
+  display: flex;
+  flex-direction: column;
+  padding: 1rem;
+  gap: 0.5rem;
+  font-family: inherit;
+}
+
+.debugHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: rgba(92, 255, 192, 0.75);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-bottom: 1px solid rgba(92, 255, 192, 0.2);
+  padding-bottom: 0.4rem;
+}
+
+.debugHeader button {
+  border: 1px solid rgba(145, 255, 204, 0.28);
+  background: rgba(8, 28, 21, 0.9);
+  color: inherit;
+  font: inherit;
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  padding: 0.3rem 0.6rem;
+}
+
+.debugHeader button:hover {
+  background: rgba(33, 107, 80, 0.95);
+}
+
+.debugMap {
+  flex: 1;
+  overflow: auto;
+  color: rgba(92, 255, 192, 0.9);
+  font-size: clamp(0.55rem, 1.1vw, 0.78rem);
+  line-height: 1.25;
+  white-space: pre;
+  margin: 0;
+}
+
+/* ─── Too-small breakpoint ────────────────────────────────────────────────── */
+
+@media (max-width: 900px), (max-height: 540px) {
+  .tooSmall {
+    display: flex;
+  }
+
+  .cockpit {
+    display: none;
+  }
+}
+
+/* ─── State-reactive: low battery ─────────────────────────────────────────── */
+
+.cockpit[data-battery="low"] .backgroundGlow {
+  opacity: 0.52;
+}
+
+.cockpit[data-battery="low"] .sensorDisplay,
+.cockpit[data-battery="low"] .proximityDisplay {
+  color: #6ecf8c;
+  text-shadow:
+    0 0 4px rgba(90, 200, 130, 0.58),
+    0 0 10px rgba(30, 140, 80, 0.2);
+}
+
+.cockpit[data-battery="critical"] .backgroundGlow {
+  opacity: 0.2;
+}
+
+.cockpit[data-battery="critical"] .sensorDisplay,
+.cockpit[data-battery="critical"] .proximityDisplay {
+  color: #52a870;
+  text-shadow:
+    0 0 3px rgba(70, 160, 100, 0.38),
+    0 0 8px rgba(20, 110, 60, 0.16);
+  animation: batteryFlicker 2.8s ease-in-out infinite;
+}
+
+@keyframes batteryFlicker {
+  0%, 100% { opacity: 1; }
+  48% { opacity: 1; }
+  50% { opacity: 0.82; }
+  52% { opacity: 1; }
+  88% { opacity: 1; }
+  90% { opacity: 0.68; }
+  92% { opacity: 1; }
+}
+
+/* ─── State-reactive: high stress ─────────────────────────────────────────── */
+
+.cockpit[data-stress="high"] .sensorDisplay {
+  animation: stressPulse 2.2s ease-in-out infinite;
+}
+
+.cockpit[data-stress="critical"] .sensorDisplay {
+  animation: stressPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes stressPulse {
+  0%, 100% {
+    text-shadow: 0 0 5px rgba(114, 255, 176, 0.82), 0 0 16px rgba(44, 181, 117, 0.32);
+  }
+  50% {
+    text-shadow: 0 0 7px rgba(255, 228, 130, 0.62), 0 0 20px rgba(200, 165, 45, 0.32);
+    filter: brightness(1.05) saturate(0.88);
+  }
+}
+
+/* ─── State-reactive: monster proximity ───────────────────────────────────── */
+
+.cockpit[data-monster="near"] .sensorDisplay,
+.cockpit[data-monster="near"] .proximityDisplay {
+  animation: monsterNear 3.5s ease-in-out infinite;
+}
+
+.cockpit[data-monster="close"] .sensorDisplay,
+.cockpit[data-monster="close"] .proximityDisplay {
+  animation: monsterClose 0.85s ease-in-out infinite;
+}
+
+@keyframes monsterNear {
+  0%, 100% { filter: none; }
+  18% { filter: brightness(1.14) contrast(0.93); }
+  19% { filter: none; }
+  72% { filter: brightness(0.88); }
+  73% { filter: none; }
+}
+
+@keyframes monsterClose {
+  0%, 100% { filter: none; }
+  12% { filter: brightness(1.28) contrast(0.87) saturate(0.72); }
+  13% { filter: none; }
+  54% { filter: brightness(0.76) saturate(1.18); }
+  55% { filter: none; }
+}
+
+/* ─── State-reactive: enemy network alert ─────────────────────────────────── */
+
+.cockpit[data-alert="warm"] .sensorPanel,
+.cockpit[data-alert="warm"] .terminalPanel,
+.cockpit[data-alert="warm"] .rightPanel {
+  border-color: rgba(255, 200, 133, 0.26);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 175, 75, 0.06),
+    0 0 40px rgba(177, 100, 39, 0.12);
+}
+
+.cockpit[data-alert="hot"] .sensorPanel,
+.cockpit[data-alert="hot"] .terminalPanel,
+.cockpit[data-alert="hot"] .rightPanel {
+  border-color: rgba(255, 150, 120, 0.34);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 95, 75, 0.08),
+    0 0 46px rgba(177, 50, 35, 0.18);
+  animation: alertPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes alertPulse {
+  0%, 100% {
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 95, 75, 0.08),
+      0 0 46px rgba(177, 50, 35, 0.18);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 95, 75, 0.16),
+      0 0 64px rgba(177, 50, 35, 0.34);
+  }
+}
+
+/* ─── Combined extreme state ───────────────────────────────────────────────── */
+
+.cockpit[data-stress="critical"][data-monster="close"] .sensorDisplay {
+  animation: criticalCombined 0.62s ease-in-out infinite;
+}
+
+@keyframes criticalCombined {
+  0%, 100% { filter: none; }
+  24% { filter: brightness(1.38) contrast(0.8) saturate(0.62); }
+  25% { filter: none; }
+  64% { filter: brightness(0.72) saturate(1.38); }
+  65% { filter: none; }
+}
+
+/* ─── Reduced motion ──────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .quickControls button,
+  .muteButton,
+  .toggleGroup button,
+  .tabBtn {
+    transition: none;
+  }
+
+  .sensorDisplay,
+  .proximityDisplay,
+  .sensorPanel,
+  .terminalPanel,
+  .rightPanel,
+  .depthGauge,
+  .backgroundGlow {
+    animation: none !important;
+    filter: none !important;
+  }
+}
