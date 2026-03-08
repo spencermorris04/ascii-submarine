@@ -1,10 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
-import type { GameState, Contact } from "@/lib/game/types";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import type { Contact, GameState } from "@/lib/game/types";
 import {
   getContactSnapshot,
   PING_RANGE,
+  TORPEDO_RANGE,
 } from "@/lib/game/engine";
 import { terrainSDF3D } from "@/lib/game/terrain";
 
@@ -32,6 +33,11 @@ const COL_PLAYER = "rgba(200, 255, 220, 0.95)";
 const COL_LABEL = "rgba(92, 255, 192, 0.7)";
 const COL_TARGET_LOCK = "rgba(255, 220, 80, 0.9)";
 const COL_TARGET_TRACK = "rgba(255, 220, 80, 0.5)";
+const COL_TORPEDO = "rgba(255, 120, 60, 0.95)";
+const COL_TORPEDO_TRAIL = "rgba(255, 100, 40, 0.3)";
+const COL_RANGE_RING = "rgba(255, 220, 80, 0.12)";
+const COL_LOCK_GAIN = "rgba(80, 255, 120, 0.7)";
+const COL_LOCK_LOSE = "rgba(255, 80, 60, 0.7)";
 
 // ─── Grid snapping ──────────────────────────────────────────────────────────────
 
@@ -229,7 +235,7 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafIdRef = useRef<number>(0);
   const lastTickRef = useRef<number>(-1);
-  const tickTimeRef = useRef<number>(performance.now());
+  const tickTimeRef = useRef<number>(0);
   const terrainCacheRef = useRef<{
     canvas: OffscreenCanvas | null;
     px: number;
@@ -241,10 +247,10 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
   }>({ canvas: null, px: NaN, py: NaN, heading: NaN, depth: "", w: 0, h: 0 });
 
   // Track tick transitions for smooth sweep interpolation
-  if (state.tick !== lastTickRef.current) {
+  useEffect(() => {
     lastTickRef.current = state.tick;
     tickTimeRef.current = performance.now();
-  }
+  }, [state.tick]);
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -368,8 +374,26 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
         }
       }
 
+      // ── Layer 5b: Torpedo range ring (shown when target locked) ──────────
+      if (state.targetId) {
+        const torpR = snap(TORPEDO_RANGE * worldScale);
+        ctx.strokeStyle = COL_RANGE_RING;
+        ctx.lineWidth = 1;
+        drawDashedRing(ctx, cxPx, cyPx, torpR, 24, 0.5);
+        // Label
+        ctx.save();
+        ctx.font = "bold 8px monospace";
+        ctx.fillStyle = "rgba(255, 220, 80, 0.25)";
+        ctx.textAlign = "center";
+        ctx.fillText("TORP RNG", cxPx, cyPx - torpR - 4);
+        ctx.restore();
+      }
+
       // ── Layer 6: Contacts ─────────────────────────────────────────────────
       renderContacts(ctx, state, cxPx, cyPx, displayR, worldScale);
+
+      // ── Layer 6b: Torpedo trails ──────────────────────────────────────────
+      renderTorpedoTrails(ctx, state, cxPx, cyPx, worldScale, tickFrac);
 
       // ── Layer 7: Player marker ────────────────────────────────────────────
       const hdgLen = snap(displayR * 0.18);
@@ -549,7 +573,7 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
         drawContactSilhouette(ctx, contact, st, sx, sy, contactHeadingRad);
 
         if (contact.id === st.targetId) {
-          drawTargetBrackets(ctx, sx, sy, st.lockProgress, st.tick);
+          drawTargetBrackets(ctx, sx, sy, st.lockProgress, st.tick, st);
         }
       }
     }
@@ -695,19 +719,39 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
       ctx: CanvasRenderingContext2D,
       x: number, y: number,
       lockProgress: number, tick: number,
+      st: GameState,
     ) {
       const locked = lockProgress >= 100;
-      const col = locked ? COL_TARGET_LOCK : COL_TARGET_TRACK;
-      const size = locked ? 18 : 16;
-      const blink = locked ? (tick % 4 < 2 ? 1 : 0.3) : 1; // tick-based blink, not sin
+      const tType = st.loadoutMods.torpedoType;
+      const threshold = tType === "guided" ? 70 : 100;
+      const fireReady = lockProgress >= threshold;
+      const col = fireReady ? COL_TARGET_LOCK : COL_TARGET_TRACK;
+      const size = fireReady ? 18 : 16;
+      const blink = fireReady ? (tick % 4 < 2 ? 1 : 0.3) : 1;
       const bracketLen = 8;
+
+      // Determine lock health for color coding
+      const target = st.contacts.find((c) => c.id === st.targetId);
+      let lockGaining = true;
+      const lockProblems: string[] = [];
+      if (target) {
+        const snap2 = getContactSnapshot(st, target);
+        const aligned = Math.abs(snap2.relativeBearing) <= 18;
+        const outOfRange = snap2.distance > TORPEDO_RANGE;
+        const lowBatt = st.player.battery < 45;
+        const highStress = st.player.stress > 60;
+        if (outOfRange) { lockProblems.push("RNG"); lockGaining = false; }
+        if (!aligned) lockProblems.push("BRG");
+        if (lowBatt) { lockProblems.push("BATT"); if (st.player.battery < 25) lockGaining = false; }
+        if (highStress) { lockProblems.push("STRS"); if (st.player.stress > 75) lockGaining = false; }
+      }
 
       ctx.save();
       ctx.strokeStyle = col;
-      ctx.lineWidth = locked ? 2 : 1;
+      ctx.lineWidth = fireReady ? 2 : 1;
       ctx.globalAlpha = blink;
       ctx.shadowColor = col;
-      ctx.shadowBlur = locked ? 6 : 3;
+      ctx.shadowBlur = fireReady ? 6 : 3;
 
       // Four corner brackets (snapped to grid)
       const s = snap(size);
@@ -718,20 +762,24 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
         [-s, s, bl, 0, 0, -bl],
         [s, s, -bl, 0, 0, -bl],
       ];
-      for (const [cx, cy, dx1, dy1, dx2, dy2] of corners) {
+      for (const [cx2, cy2, dx1, dy1, dx2, dy2] of corners) {
         ctx.beginPath();
-        ctx.moveTo(x + cx + dx1, y + cy + dy1);
-        ctx.lineTo(x + cx, y + cy);
-        ctx.lineTo(x + cx + dx2, y + cy + dy2);
+        ctx.moveTo(x + cx2 + dx1, y + cy2 + dy1);
+        ctx.lineTo(x + cx2, y + cy2);
+        ctx.lineTo(x + cx2 + dx2, y + cy2 + dy2);
         ctx.stroke();
       }
 
-      // Lock progress — angular segments instead of smooth arc
-      if (!locked && lockProgress > 0) {
+      // Lock progress — angular segments with color coding
+      if (!fireReady && lockProgress > 0) {
         const totalSegs = 12;
-        const filledSegs = Math.ceil((lockProgress / 100) * totalSegs);
+        const filledSegs = Math.ceil((lockProgress / threshold) * totalSegs);
         const progR = s + 4;
         ctx.lineWidth = 2;
+        const segCol = lockGaining ? COL_LOCK_GAIN : COL_LOCK_LOSE;
+        ctx.strokeStyle = segCol;
+        ctx.shadowColor = segCol;
+        ctx.shadowBlur = 4;
         for (let i = 0; i < filledSegs; i++) {
           const a0 = -Math.PI / 2 + (i / totalSegs) * Math.PI * 2;
           const a1 = -Math.PI / 2 + ((i + 0.7) / totalSegs) * Math.PI * 2;
@@ -740,9 +788,145 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
           ctx.lineTo(snap(x + Math.cos(a1) * progR), snap(y + Math.sin(a1) * progR));
           ctx.stroke();
         }
+
+        // Lock percentage text
+        ctx.font = "bold 8px monospace";
+        ctx.textAlign = "center";
+        ctx.fillStyle = segCol;
+        ctx.shadowBlur = 2;
+        ctx.fillText(`${Math.round(lockProgress)}%`, x, y + s + 14);
+
+        // Problem indicators below lock %
+        if (lockProblems.length > 0) {
+          ctx.font = "bold 7px monospace";
+          ctx.fillStyle = COL_LOCK_LOSE;
+          ctx.fillText(lockProblems.join(" "), x, y + s + 22);
+        }
+      }
+
+      // "FIRE" label when ready
+      if (fireReady && !locked) {
+        ctx.font = "bold 8px monospace";
+        ctx.textAlign = "center";
+        ctx.fillStyle = COL_TARGET_LOCK;
+        ctx.shadowColor = COL_TARGET_LOCK;
+        ctx.shadowBlur = 4;
+        ctx.fillText("FIRE", x, y + s + 14);
+      }
+      if (locked) {
+        ctx.font = "bold 9px monospace";
+        ctx.textAlign = "center";
+        ctx.fillStyle = COL_TARGET_LOCK;
+        ctx.shadowColor = COL_TARGET_LOCK;
+        ctx.shadowBlur = 6;
+        ctx.fillText("LOCKED", x, y + s + 14);
       }
 
       ctx.restore();
+    }
+
+    // ── Torpedo trail rendering ────────────────────────────────────────────
+    function renderTorpedoTrails(
+      ctx: CanvasRenderingContext2D,
+      st: GameState,
+      cxPx: number, cyPx: number,
+      wScale: number,
+      tFrac: number,
+    ) {
+      const headRad = (st.player.heading * Math.PI) / 180;
+      const cosH = Math.cos(-headRad);
+      const sinH = Math.sin(-headRad);
+
+      for (const trail of st.torpedoTrails) {
+        const elapsed = (st.tick - trail.createdTick) + tFrac;
+        const progress = Math.min(1, elapsed / trail.duration);
+        const fadeOut = elapsed > trail.duration
+          ? Math.max(0, 1 - (elapsed - trail.duration) / 3)
+          : 1;
+        if (fadeOut <= 0) continue;
+
+        // Convert world positions to radar-relative (heading-up)
+        const sdx = trail.startX - st.player.x;
+        const sdy = trail.startY - st.player.y;
+        const edx = trail.endX - st.player.x;
+        const edy = trail.endY - st.player.y;
+        const sx0 = snap(cxPx + (sdx * cosH - sdy * sinH) * wScale);
+        const sy0 = snap(cyPx + (sdx * sinH + sdy * cosH) * wScale);
+        const sx1 = snap(cxPx + (edx * cosH - edy * sinH) * wScale);
+        const sy1 = snap(cyPx + (edx * sinH + edy * cosH) * wScale);
+
+        // Current torpedo position along the path
+        const tx = snap(sx0 + (sx1 - sx0) * progress);
+        const ty = snap(sy0 + (sy1 - sy0) * progress);
+
+        // Wake trail (line from start to current pos)
+        if (progress > 0.05) {
+          const trailStart = Math.max(0, progress - 0.4);
+          const tsx = snap(sx0 + (sx1 - sx0) * trailStart);
+          const tsy = snap(sy0 + (sy1 - sy0) * trailStart);
+          ctx.save();
+          ctx.strokeStyle = COL_TORPEDO_TRAIL;
+          ctx.lineWidth = 2;
+          ctx.globalAlpha = fadeOut * 0.6;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(tsx, tsy);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+
+        // Torpedo blip (moving dot)
+        if (progress < 1) {
+          ctx.save();
+          ctx.fillStyle = COL_TORPEDO;
+          ctx.shadowColor = COL_TORPEDO;
+          ctx.shadowBlur = 8;
+          ctx.globalAlpha = fadeOut;
+          // Diamond shape
+          ctx.beginPath();
+          ctx.moveTo(tx, ty - 4);
+          ctx.lineTo(tx + 3, ty);
+          ctx.lineTo(tx, ty + 4);
+          ctx.lineTo(tx - 3, ty);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+
+          // "T" label
+          ctx.save();
+          ctx.font = "bold 8px monospace";
+          ctx.textAlign = "center";
+          ctx.fillStyle = COL_TORPEDO;
+          ctx.globalAlpha = fadeOut * 0.8;
+          ctx.fillText("T", tx, ty - 7);
+          ctx.restore();
+        }
+
+        // Impact flash
+        if (progress >= 1 && trail.hit && fadeOut > 0.3) {
+          const flashR = snap(6 + (1 - fadeOut) * 10);
+          ctx.save();
+          ctx.globalAlpha = fadeOut * 0.7;
+          ctx.strokeStyle = "rgba(255, 200, 100, 0.8)";
+          ctx.lineWidth = 2;
+          ctx.shadowColor = "rgba(255, 160, 60, 0.9)";
+          ctx.shadowBlur = 12;
+          // Expanding cross/burst
+          ctx.beginPath();
+          ctx.moveTo(sx1 - flashR, sy1);
+          ctx.lineTo(sx1 + flashR, sy1);
+          ctx.moveTo(sx1, sy1 - flashR);
+          ctx.lineTo(sx1, sy1 + flashR);
+          ctx.moveTo(sx1 - flashR * 0.7, sy1 - flashR * 0.7);
+          ctx.lineTo(sx1 + flashR * 0.7, sy1 + flashR * 0.7);
+          ctx.moveTo(sx1 + flashR * 0.7, sy1 - flashR * 0.7);
+          ctx.lineTo(sx1 - flashR * 0.7, sy1 + flashR * 0.7);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
     }
 
     // ── Corruption post-processing ──────────────────────────────────────────
