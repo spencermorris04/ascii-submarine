@@ -220,7 +220,7 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     enemies: [
       { type: "submarine", label: "Abyss Warden", depth: "abyss", behavior: "patrol", speed: 1.0, hp: 3, spawnMin: 40, spawnMax: 100 },
       { type: "submarine", label: "Null Bearing", depth: "deep", behavior: "patrol", speed: 1.15, hp: 2, spawnMin: 35, spawnMax: 90 },
-      { type: "depth-worm", label: "Pressure Worm", depth: "abyss", behavior: "stalk", speed: 0.5, hp: 3, spawnMin: 70, spawnMax: 130 },
+      { type: "depth-worm", label: "Pressure Worm", depth: "abyss", behavior: "stalk", speed: 1.2, hp: 3, spawnMin: 70, spawnMax: 130 },
       { type: "boat", label: "Relay Boat Pale-25", depth: "surface", behavior: "surface-run", speed: 1.35, hp: 1, spawnMin: 40, spawnMax: 90 },
     ],
     obstacles: [
@@ -302,10 +302,10 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     ],
     enemies: [
       { type: "submarine", label: "Last Wall", depth: "deep", behavior: "patrol", speed: 1.3, hp: 3, spawnMin: 40, spawnMax: 90 },
-      { type: "the-choir", label: "Voice I", depth: "abyss", behavior: "stalk", speed: 0.8, hp: 2, spawnMin: 50, spawnMax: 100 },
-      { type: "the-choir", label: "Voice II", depth: "deep", behavior: "stalk", speed: 0.8, hp: 2, spawnMin: 55, spawnMax: 110 },
-      { type: "the-choir", label: "Voice III", depth: "abyss", behavior: "stalk", speed: 0.8, hp: 2, spawnMin: 60, spawnMax: 120 },
-      { type: "the-choir", label: "Voice IV", depth: "deep", behavior: "stalk", speed: 0.8, hp: 2, spawnMin: 65, spawnMax: 130 },
+      { type: "the-choir", label: "Voice I", depth: "abyss", behavior: "stalk", speed: 1.3, hp: 2, spawnMin: 50, spawnMax: 100 },
+      { type: "the-choir", label: "Voice II", depth: "deep", behavior: "stalk", speed: 1.3, hp: 2, spawnMin: 55, spawnMax: 110 },
+      { type: "the-choir", label: "Voice III", depth: "abyss", behavior: "stalk", speed: 1.3, hp: 2, spawnMin: 60, spawnMax: 120 },
+      { type: "the-choir", label: "Voice IV", depth: "deep", behavior: "stalk", speed: 1.3, hp: 2, spawnMin: 65, spawnMax: 130 },
       { type: "boat", label: "Watch Boat Pale-Final", depth: "surface", behavior: "surface-run", speed: 1.45, hp: 1, spawnMin: 35, spawnMax: 80 },
     ],
     obstacles: [
