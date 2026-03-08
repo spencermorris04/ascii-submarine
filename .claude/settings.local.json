@@ -11,7 +11,17 @@
       "Bash(grep -n \"case ''TICK'':\\\\|case ''TERMINAL_INPUT'':\" \"c:/Users/NewOwner/Documents/ascii-submarine/src/lib/game/engine.ts\")",
       "Bash(node -e \":*)",
       "Bash(npx vitest run src/lib/game/engine.test.ts)",
-      "Bash(npx vitest run --reporter=verbose)"
+      "Bash(npx vitest run --reporter=verbose)",
+      "Bash(npx tsc --noEmit --pretty)",
+      "WebSearch",
+      "WebFetch(domain:tonejs.github.io)",
+      "WebFetch(domain:howlerjs.com)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:www.npmjs.com)",
+      "WebFetch(domain:flockingjs.org)",
+      "Bash(npm install tone)",
+      "Bash(node -e \"const T = require\\(''tone''\\); console.log\\(Object.keys\\(T\\).filter\\(k => /Synth|Noise|Reverb|Delay|Filter|Gain|Channel/.test\\(k\\)\\).join\\('', ''\\)\\)\")",
+      "Bash(node -e \"const T = require\\(''tone''\\); const m = new T.MetalSynth\\(\\); console.log\\(Object.keys\\(m\\)\\)\")"
     ]
   }
 }
