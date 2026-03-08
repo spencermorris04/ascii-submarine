@@ -806,6 +806,40 @@
   border-color: rgba(174, 255, 223, 0.48);
 }
 
+/* ─── Terminal + Crew split ───────────────────────────────────────────────── */
+
+.terminalFull {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.terminalCrewSplit {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.terminalCrewSplit .crewPanel {
+  flex: 1 1 45%;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.14);
+}
+
+.terminalCrewSplit .terminalBottom {
+  flex: 1 1 55%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.terminalBottom {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
 /* ─── Terminal panel ──────────────────────────────────────────────────────── */
 
 .terminalLog {
@@ -2162,6 +2196,926 @@
   .endOverlayTitle,
   .endOverlaySub,
   .endOverlayHint {
+    animation: none !important;
+    filter: none !important;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   CREW PANEL
+   ═══════════════════════════════════════════════════════════════════════════════ */
+
+.crewPanel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── Tab bar ─────────────────────────────────────────────────────────────── */
+
+.crewTabBar {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.14);
+  flex-shrink: 0;
+}
+
+.crewTab {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: rgba(191, 255, 226, 0.5);
+  font-family: inherit;
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 0.4rem 0.75rem;
+  cursor: pointer;
+  transition: color 100ms ease, border-color 100ms ease;
+}
+
+.crewTab:hover {
+  color: rgba(191, 255, 226, 0.8);
+}
+
+.crewTabActive {
+  color: rgba(140, 255, 183, 0.9);
+  border-bottom-color: rgba(140, 255, 183, 0.6);
+}
+
+.crewTabAlert {
+  color: rgba(255, 180, 80, 0.9);
+  animation: crewTabPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes crewTabPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+.crewTabSpacer {
+  flex: 1;
+}
+
+.crewCount {
+  color: rgba(191, 255, 226, 0.4);
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  padding-right: 0.5rem;
+}
+
+/* ── Health grid ─────────────────────────────────────────────────────────── */
+
+.crewHealthGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.4rem;
+  overflow-y: auto;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.crewHealthCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid rgba(133, 255, 196, 0.14);
+  background: rgba(2, 14, 10, 0.55);
+  transition: border-color 100ms ease;
+}
+
+.crewHealthCardWarn {
+  border-color: rgba(255, 200, 100, 0.3);
+}
+
+.crewHealthCardDead {
+  border-color: rgba(255, 80, 80, 0.25);
+  opacity: 0.35;
+}
+
+.crewCardHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.crewCardName {
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  color: rgba(199, 255, 226, 0.9);
+}
+
+.crewCardRole {
+  font-size: 0.55rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(133, 255, 196, 0.45);
+}
+
+.crewCardTrait {
+  font-size: 0.55rem;
+  color: rgba(133, 255, 196, 0.55);
+  letter-spacing: 0.04em;
+}
+
+.crewTraitDesc {
+  color: rgba(133, 255, 196, 0.3);
+  margin-left: 0.2rem;
+}
+
+.crewCardBars {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0.15rem 0;
+}
+
+.crewStatBar {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.crewStatLabel {
+  font-size: 0.5rem;
+  letter-spacing: 0.1em;
+  color: rgba(191, 255, 226, 0.4);
+  width: 1.8rem;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.crewStatTrack {
+  flex: 1;
+  height: 4px;
+  background: rgba(133, 255, 196, 0.08);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.crewStatFill {
+  height: 100%;
+  border-radius: 1px;
+  transition: width 200ms ease;
+}
+
+.crewStatDanger {
+  animation: statDangerPulse 2s ease-in-out infinite;
+}
+
+@keyframes statDangerPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+.crewStatValue {
+  font-size: 0.5rem;
+  color: rgba(191, 255, 226, 0.5);
+  width: 1.4rem;
+  text-align: left;
+  flex-shrink: 0;
+}
+
+.crewCardStation {
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+  margin-top: 0.1rem;
+}
+
+.crewCardStation select {
+  flex: 1;
+  background: rgba(2, 14, 10, 0.8);
+  border: 1px solid rgba(133, 255, 196, 0.18);
+  color: rgba(199, 255, 226, 0.8);
+  font-family: inherit;
+  font-size: 0.55rem;
+  padding: 0.2rem 0.3rem;
+  letter-spacing: 0.06em;
+}
+
+.crewTalkBtn {
+  background: none;
+  border: 1px solid rgba(100, 200, 255, 0.3);
+  color: rgba(100, 200, 255, 0.8);
+  font-family: inherit;
+  font-size: 0.52rem;
+  padding: 0.2rem 0.45rem;
+  cursor: pointer;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition: border-color 100ms ease, background-color 100ms ease;
+}
+
+.crewTalkBtn:hover {
+  border-color: rgba(100, 200, 255, 0.5);
+  background: rgba(100, 200, 255, 0.08);
+}
+
+.crewConditionTag {
+  font-size: 0.48rem;
+  letter-spacing: 0.12em;
+  color: rgba(255, 200, 100, 0.7);
+  text-transform: uppercase;
+}
+
+/* ── Comms panel ─────────────────────────────────────────────────────────── */
+
+.crewCommsPanel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.commsLog {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.4rem 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.commsEmpty {
+  color: rgba(133, 255, 196, 0.3);
+  font-size: 0.62rem;
+  letter-spacing: 0.04em;
+  text-align: center;
+  padding: 1.5rem 0;
+}
+
+.commsMessage {
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  font-size: 0.64rem;
+  line-height: 1.5;
+}
+
+.commsSpeakerCrew {
+  font-size: 0.52rem;
+  letter-spacing: 0.1em;
+  color: rgba(100, 200, 255, 0.7);
+  flex-shrink: 0;
+  min-width: 4rem;
+  text-align: right;
+}
+
+.commsSpeakerCaptain {
+  font-size: 0.52rem;
+  letter-spacing: 0.1em;
+  color: rgba(140, 255, 183, 0.8);
+  flex-shrink: 0;
+  min-width: 4rem;
+  text-align: right;
+}
+
+.commsSpeakerOrpheus {
+  font-size: 0.52rem;
+  letter-spacing: 0.1em;
+  color: rgba(180, 80, 255, 0.7);
+  flex-shrink: 0;
+  min-width: 4rem;
+  text-align: right;
+}
+
+.commsText {
+  color: rgba(199, 255, 226, 0.82);
+  letter-spacing: 0.02em;
+}
+
+/* ── Response options ────────────────────────────────────────────────────── */
+
+.commsOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.4rem 0.55rem;
+  border-top: 1px solid rgba(133, 255, 196, 0.14);
+  flex-shrink: 0;
+}
+
+.commsOptionBtn {
+  background: rgba(2, 20, 14, 0.6);
+  border: 1px solid rgba(140, 255, 183, 0.2);
+  color: rgba(199, 255, 226, 0.85);
+  font-family: inherit;
+  font-size: 0.6rem;
+  padding: 0.35rem 0.6rem;
+  cursor: pointer;
+  letter-spacing: 0.04em;
+  text-align: left;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.commsOptionBtn:hover {
+  border-color: rgba(140, 255, 183, 0.45);
+  background: rgba(5, 30, 20, 0.8);
+}
+
+/* ── Talk bar (bottom of comms) ──────────────────────────────────────────── */
+
+.commsTalkBar {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.35rem 0.55rem;
+  border-top: 1px solid rgba(133, 255, 196, 0.14);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.commsTalkLabel {
+  font-size: 0.52rem;
+  letter-spacing: 0.1em;
+  color: rgba(191, 255, 226, 0.4);
+  text-transform: uppercase;
+}
+
+.commsTalkBtn {
+  background: none;
+  border: 1px solid rgba(100, 200, 255, 0.22);
+  color: rgba(100, 200, 255, 0.7);
+  font-family: inherit;
+  font-size: 0.52rem;
+  padding: 0.18rem 0.4rem;
+  cursor: pointer;
+  letter-spacing: 0.06em;
+  transition: border-color 100ms ease;
+}
+
+.commsTalkBtn:hover {
+  border-color: rgba(100, 200, 255, 0.45);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   REACTIVE ATMOSPHERE — state-driven overlays, flashes, and combat effects
+   ═══════════════════════════════════════════════════════════════════════════════ */
+
+/* ─── Impact flash ────────────────────────────────────────────────────────── */
+/* Full-screen flash overlay that fires on damage/torpedo/explosion cues */
+
+.impactFlash {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  animation: impactFlashAnim 600ms ease-out forwards;
+}
+
+.impactFlashDamage {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 60, 30, 0.45) 0%,
+    rgba(255, 30, 10, 0.2) 40%,
+    transparent 80%
+  );
+}
+
+.impactFlashTorpedo {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 255, 200, 0.6) 0%,
+    rgba(255, 120, 40, 0.35) 30%,
+    rgba(255, 40, 10, 0.15) 60%,
+    transparent 90%
+  );
+}
+
+.impactFlashDC {
+  background: radial-gradient(
+    circle at 50% 80%,
+    rgba(255, 200, 80, 0.5) 0%,
+    rgba(255, 140, 40, 0.3) 30%,
+    rgba(200, 80, 20, 0.15) 60%,
+    transparent 85%
+  );
+}
+
+.impactFlashExplosion {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 255, 255, 0.7) 0%,
+    rgba(255, 200, 100, 0.4) 20%,
+    rgba(255, 80, 20, 0.2) 50%,
+    transparent 85%
+  );
+}
+
+@keyframes impactFlashAnim {
+  0% {
+    opacity: 1;
+    filter: brightness(2);
+  }
+  15% {
+    opacity: 0.9;
+    filter: brightness(1.5);
+  }
+  40% {
+    opacity: 0.5;
+    filter: brightness(1);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ─── Hull damage vignette ────────────────────────────────────────────────── */
+/* Persistent red edges — always visible when hull < 50%, intensifies as it drops */
+
+.hullVignette {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+  transition: opacity 1s ease;
+}
+
+.hullVignetteDamaged {
+  box-shadow:
+    inset 0 0 80px 15px rgba(200, 50, 20, 0.15),
+    inset 0 0 30px 5px rgba(150, 30, 10, 0.1);
+}
+
+.hullVignetteCritical {
+  box-shadow:
+    inset 0 0 120px 30px rgba(255, 40, 15, 0.3),
+    inset 0 0 50px 15px rgba(200, 20, 5, 0.2);
+  animation: hullCriticalPulse 1.8s ease-in-out infinite;
+}
+
+.hullVignetteTerminal {
+  box-shadow:
+    inset 0 0 180px 50px rgba(255, 30, 10, 0.5),
+    inset 0 0 80px 25px rgba(200, 10, 0, 0.35),
+    inset 0 0 250px 80px rgba(80, 0, 0, 0.3);
+  animation: hullTerminalPulse 0.8s ease-in-out infinite;
+}
+
+@keyframes hullCriticalPulse {
+  0%, 100% { opacity: var(--hull-opacity, 0.4); }
+  50% { opacity: calc(var(--hull-opacity, 0.4) * 1.4); }
+}
+
+@keyframes hullTerminalPulse {
+  0%, 100% {
+    opacity: var(--hull-opacity, 0.6);
+    box-shadow:
+      inset 0 0 180px 50px rgba(255, 30, 10, 0.5),
+      inset 0 0 80px 25px rgba(200, 10, 0, 0.35),
+      inset 0 0 250px 80px rgba(80, 0, 0, 0.3);
+  }
+  50% {
+    opacity: calc(var(--hull-opacity, 0.6) * 1.5);
+    box-shadow:
+      inset 0 0 200px 60px rgba(255, 40, 15, 0.6),
+      inset 0 0 100px 30px rgba(220, 20, 5, 0.4),
+      inset 0 0 300px 100px rgba(100, 0, 0, 0.35);
+  }
+}
+
+/* ─── Combat alert banner ─────────────────────────────────────────────────── */
+/* Strobing text banner across top of screen during active combat */
+
+.combatBanner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 85;
+  pointer-events: none;
+  text-align: center;
+  padding: 0.35rem 1rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.35em;
+  text-transform: uppercase;
+  font-weight: bold;
+}
+
+.combatBannerTracked {
+  background: linear-gradient(180deg, rgba(255, 200, 80, 0.2) 0%, transparent 100%);
+  color: rgba(255, 220, 120, 0.9);
+  border-bottom: 1px solid rgba(255, 200, 80, 0.3);
+  animation: combatBannerPulse 2s ease-in-out infinite;
+}
+
+.combatBannerLocked {
+  background: linear-gradient(180deg, rgba(255, 120, 40, 0.3) 0%, transparent 100%);
+  color: rgba(255, 160, 80, 1);
+  border-bottom: 1px solid rgba(255, 120, 40, 0.4);
+  text-shadow: 0 0 10px rgba(255, 100, 30, 0.6);
+  animation: combatBannerPulse 1.2s ease-in-out infinite;
+}
+
+.combatBannerEngagement {
+  background: linear-gradient(180deg, rgba(255, 40, 20, 0.4) 0%, transparent 100%);
+  color: rgba(255, 80, 50, 1);
+  border-bottom: 2px solid rgba(255, 40, 20, 0.5);
+  text-shadow:
+    0 0 12px rgba(255, 40, 20, 0.8),
+    0 0 30px rgba(255, 20, 10, 0.4);
+  animation: combatBannerStrobe 0.5s step-start infinite;
+}
+
+@keyframes combatBannerPulse {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+@keyframes combatBannerStrobe {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.4; }
+}
+
+/* ─── Enhanced proximity alarm ────────────────────────────────────────────── */
+
+.alarmInfo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0;
+}
+
+.alarmType {
+  font-size: 0.42rem;
+  letter-spacing: 0.08em;
+  color: rgba(255, 200, 100, 0.5);
+  line-height: 1;
+}
+
+.alarmText {
+  font-size: 0.48rem;
+  letter-spacing: 0.2em;
+  font-weight: bold;
+  animation: alarmTextStrobe 0.5s step-start infinite;
+}
+
+.alarmCritical .alarmText {
+  color: rgba(255, 80, 50, 1);
+  text-shadow: 0 0 8px rgba(255, 40, 20, 0.6);
+}
+
+@keyframes alarmTextStrobe {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.2; }
+}
+
+/* ─── State-reactive: hull damage ─────────────────────────────────────────── */
+
+.cockpit[data-hull="damaged"] .sensorPanel,
+.cockpit[data-hull="damaged"] .opsPanel {
+  border-color: rgba(200, 160, 100, 0.25);
+}
+
+.cockpit[data-hull="damaged"] .vitalsStrip {
+  border-bottom-color: rgba(255, 180, 100, 0.2);
+}
+
+.cockpit[data-hull="critical"] .sensorPanel,
+.cockpit[data-hull="critical"] .opsPanel,
+.cockpit[data-hull="critical"] .depthGauge {
+  border-color: rgba(255, 100, 60, 0.3);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 60, 30, 0.08),
+    0 0 50px rgba(200, 40, 20, 0.15);
+}
+
+.cockpit[data-hull="critical"] .vitalsStrip {
+  border-bottom-color: rgba(255, 80, 50, 0.3);
+  animation: hullStripPulse 1.5s ease-in-out infinite;
+}
+
+.cockpit[data-hull="critical"] .panelHeader {
+  color: rgba(255, 200, 180, 0.8);
+}
+
+.cockpit[data-hull="terminal"] .sensorPanel,
+.cockpit[data-hull="terminal"] .opsPanel,
+.cockpit[data-hull="terminal"] .depthGauge {
+  border-color: rgba(255, 60, 40, 0.45);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 30, 15, 0.15),
+    0 0 70px rgba(220, 30, 15, 0.25);
+  animation: hullTerminalBorder 0.8s ease-in-out infinite;
+}
+
+.cockpit[data-hull="terminal"] .vitalsStrip {
+  border-bottom-color: rgba(255, 50, 30, 0.4);
+  animation: hullStripPulse 0.6s ease-in-out infinite;
+}
+
+.cockpit[data-hull="terminal"] .panelHeader {
+  color: rgba(255, 150, 130, 0.9);
+  text-shadow: 0 0 6px rgba(255, 60, 30, 0.3);
+}
+
+.cockpit[data-hull="terminal"] .terminalLog {
+  color: rgba(255, 200, 180, 0.85);
+}
+
+.cockpit[data-hull="terminal"] .backgroundGlow {
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 30, 10, 0.06) 0,
+      rgba(255, 30, 10, 0.06) 1px,
+      transparent 2px,
+      transparent 5px
+    ),
+    radial-gradient(circle at center, rgba(200, 20, 10, 0.18), transparent 45%);
+  animation: hullBgFlicker 0.8s step-end infinite;
+}
+
+@keyframes hullStripPulse {
+  0%, 100% {
+    background: rgba(2, 12, 8, 0.85);
+    border-bottom-color: rgba(255, 80, 50, 0.3);
+  }
+  50% {
+    background: rgba(40, 8, 5, 0.85);
+    border-bottom-color: rgba(255, 50, 30, 0.5);
+  }
+}
+
+@keyframes hullTerminalBorder {
+  0%, 100% {
+    border-color: rgba(255, 60, 40, 0.35);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 30, 15, 0.1),
+      0 0 70px rgba(220, 30, 15, 0.2);
+  }
+  50% {
+    border-color: rgba(255, 40, 25, 0.55);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 30, 15, 0.2),
+      0 0 100px rgba(220, 30, 15, 0.35);
+  }
+}
+
+@keyframes hullBgFlicker {
+  0%, 100% { opacity: 1; }
+  30% { opacity: 0.7; }
+  31% { opacity: 1; }
+  80% { opacity: 0.85; }
+  81% { opacity: 1; }
+}
+
+/* ─── State-reactive: combat status ───────────────────────────────────────── */
+/* When enemies are actively tracking/locking/attacking us */
+
+.cockpit[data-combat="tracked"] .topBar {
+  border-color: rgba(255, 200, 100, 0.3);
+  box-shadow: inset 0 0 20px rgba(200, 150, 50, 0.08);
+}
+
+.cockpit[data-combat="locked"] .topBar {
+  border-color: rgba(255, 120, 60, 0.4);
+  box-shadow: inset 0 0 30px rgba(200, 80, 30, 0.12);
+  animation: lockedBarPulse 1s ease-in-out infinite;
+}
+
+.cockpit[data-combat="locked"] .sensorPanel {
+  border-color: rgba(255, 140, 80, 0.3);
+}
+
+.cockpit[data-combat="engagement"] .topBar {
+  border-color: rgba(255, 60, 30, 0.5);
+  background: rgba(40, 5, 5, 0.85);
+  box-shadow:
+    inset 0 0 40px rgba(200, 30, 15, 0.15),
+    0 0 30px rgba(255, 40, 20, 0.1);
+  animation: engagementBarStrobe 0.6s step-start infinite;
+}
+
+.cockpit[data-combat="engagement"] .sensorPanel,
+.cockpit[data-combat="engagement"] .opsPanel {
+  border-color: rgba(255, 80, 50, 0.35);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 40, 20, 0.08),
+    0 0 50px rgba(200, 30, 15, 0.15);
+}
+
+.cockpit[data-combat="engagement"] .gaugeCluster {
+  background: rgba(25, 5, 5, 0.85);
+  border-bottom-color: rgba(255, 60, 30, 0.25);
+}
+
+.cockpit[data-combat="engagement"] .kicker {
+  color: rgba(255, 150, 120, 0.6);
+}
+
+@keyframes lockedBarPulse {
+  0%, 100% {
+    border-color: rgba(255, 120, 60, 0.3);
+    box-shadow: inset 0 0 25px rgba(200, 80, 30, 0.08);
+  }
+  50% {
+    border-color: rgba(255, 120, 60, 0.5);
+    box-shadow: inset 0 0 35px rgba(200, 80, 30, 0.15);
+  }
+}
+
+@keyframes engagementBarStrobe {
+  0%, 49% {
+    background: rgba(40, 5, 5, 0.85);
+    box-shadow:
+      inset 0 0 40px rgba(200, 30, 15, 0.15),
+      0 0 30px rgba(255, 40, 20, 0.1);
+  }
+  50%, 100% {
+    background: rgba(20, 3, 3, 0.85);
+    box-shadow:
+      inset 0 0 20px rgba(200, 30, 15, 0.06),
+      0 0 15px rgba(255, 40, 20, 0.05);
+  }
+}
+
+/* ─── State-reactive: depth charges ───────────────────────────────────────── */
+/* Screen-wide shake and orange flash when depth charges are active */
+
+.cockpit[data-dc="active"] .mainGrid {
+  animation: dcShake 0.3s ease-in-out infinite;
+}
+
+.cockpit[data-dc="active"] .sensorPanel,
+.cockpit[data-dc="active"] .opsPanel {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 180, 60, 0.1),
+    0 0 60px rgba(255, 140, 40, 0.15);
+}
+
+.cockpit[data-dc="active"] .gaugeCluster {
+  animation: dcGaugeFlash 0.4s step-start infinite;
+}
+
+.cockpit[data-dc="active"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 100px 30px rgba(255, 120, 30, 0.15),
+    inset 0 0 200px 60px rgba(200, 80, 20, 0.08);
+  animation: dcVignette 0.5s ease-in-out infinite;
+}
+
+@keyframes dcShake {
+  0%, 100% { transform: translate(0, 0) rotate(0); }
+  15% { transform: translate(2px, -1.5px) rotate(0.15deg); }
+  30% { transform: translate(-1.5px, 1px) rotate(-0.1deg); }
+  45% { transform: translate(1px, 2px) rotate(0.08deg); }
+  60% { transform: translate(-2px, -0.5px) rotate(-0.12deg); }
+  75% { transform: translate(0.5px, 1.5px) rotate(0.05deg); }
+}
+
+@keyframes dcGaugeFlash {
+  0%, 49% { background: rgba(2, 12, 8, 0.85); }
+  50%, 100% { background: rgba(30, 15, 5, 0.85); }
+}
+
+@keyframes dcVignette {
+  0%, 100% {
+    box-shadow:
+      inset 0 0 100px 30px rgba(255, 120, 30, 0.1),
+      inset 0 0 200px 60px rgba(200, 80, 20, 0.05);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 120px 40px rgba(255, 120, 30, 0.2),
+      inset 0 0 220px 70px rgba(200, 80, 20, 0.1);
+  }
+}
+
+/* ─── Enhanced low battery brownout ───────────────────────────────────────── */
+
+.cockpit[data-battery="critical"] .mainGrid {
+  animation: brownoutFlicker 3s ease-in-out infinite;
+}
+
+.cockpit[data-battery="critical"] .gaugeCluster {
+  animation: brownoutGauges 4s ease-in-out infinite;
+}
+
+.cockpit[data-battery="critical"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.15);
+  animation: brownoutDim 2.5s ease-in-out infinite;
+}
+
+@keyframes brownoutFlicker {
+  0%, 100% { filter: brightness(1); }
+  20% { filter: brightness(0.92); }
+  22% { filter: brightness(0.6); }
+  24% { filter: brightness(0.95); }
+  65% { filter: brightness(1); }
+  85% { filter: brightness(0.88); }
+  86% { filter: brightness(0.55); }
+  88% { filter: brightness(0.9); }
+}
+
+@keyframes brownoutGauges {
+  0%, 100% { opacity: 1; }
+  40% { opacity: 0.85; }
+  42% { opacity: 0.5; }
+  44% { opacity: 0.9; }
+  80% { opacity: 1; }
+  90% { opacity: 0.7; }
+  92% { opacity: 0.95; }
+}
+
+@keyframes brownoutDim {
+  0%, 100% { opacity: 0.15; }
+  48% { opacity: 0.15; }
+  50% { opacity: 0.4; }
+  52% { opacity: 0.15; }
+  88% { opacity: 0.15; }
+  90% { opacity: 0.35; }
+  92% { opacity: 0.15; }
+}
+
+/* ─── Combined critical states ────────────────────────────────────────────── */
+/* Hull terminal + engagement = maximum chaos */
+
+.cockpit[data-hull="terminal"][data-combat="engagement"] .mainGrid {
+  animation: criticalChaosShake 0.25s ease-in-out infinite;
+}
+
+.cockpit[data-hull="terminal"][data-combat="engagement"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 13;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 200px 80px rgba(255, 20, 10, 0.3),
+    inset 0 0 100px 40px rgba(200, 10, 5, 0.2);
+  animation: criticalChaosVignette 0.4s step-start infinite;
+}
+
+@keyframes criticalChaosShake {
+  0%, 100% { transform: translate(0, 0); }
+  10% { transform: translate(3px, -2px) rotate(0.2deg); }
+  20% { transform: translate(-2px, 1px) rotate(-0.15deg); }
+  40% { transform: translate(1px, 3px) rotate(0.1deg); }
+  60% { transform: translate(-3px, -1px) rotate(-0.2deg); }
+  80% { transform: translate(2px, 2px) rotate(0.12deg); }
+}
+
+@keyframes criticalChaosVignette {
+  0%, 49% {
+    box-shadow:
+      inset 0 0 200px 80px rgba(255, 20, 10, 0.3),
+      inset 0 0 100px 40px rgba(200, 10, 5, 0.2);
+  }
+  50%, 100% {
+    box-shadow:
+      inset 0 0 150px 60px rgba(255, 20, 10, 0.15),
+      inset 0 0 80px 30px rgba(200, 10, 5, 0.1);
+  }
+}
+
+/* ─── Enhanced proximity: full-screen edge glow ───────────────────────────── */
+/* When proximity is critical (> 0.5), the entire screen edge pulses red */
+
+.cockpit[data-intensity="critical"] .topBar {
+  border-color: rgba(255, 80, 50, 0.4);
+  box-shadow: inset 0 0 30px rgba(200, 40, 20, 0.12);
+}
+
+/* ─── Reduced motion additions ────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .impactFlash,
+  .hullVignette,
+  .combatBanner {
+    animation: none !important;
+  }
+
+  .cockpit[data-hull="critical"] .vitalsStrip,
+  .cockpit[data-hull="terminal"] .vitalsStrip,
+  .cockpit[data-hull="terminal"] .sensorPanel,
+  .cockpit[data-hull="terminal"] .opsPanel,
+  .cockpit[data-hull="terminal"] .depthGauge,
+  .cockpit[data-hull="terminal"] .backgroundGlow,
+  .cockpit[data-combat="locked"] .topBar,
+  .cockpit[data-combat="engagement"] .topBar,
+  .cockpit[data-dc="active"] .mainGrid,
+  .cockpit[data-dc="active"] .gaugeCluster,
+  .cockpit[data-battery="critical"] .mainGrid,
+  .cockpit[data-battery="critical"] .gaugeCluster {
     animation: none !important;
     filter: none !important;
   }
