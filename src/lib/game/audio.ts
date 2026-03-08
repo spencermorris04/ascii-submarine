@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import * as Tone from "tone";
 
 import type { AudioCue, GameState } from "./types";
 
@@ -37,244 +38,486 @@ function makePinkNoiseBuffer(ctx: AudioContext): AudioBuffer {
   return buf;
 }
 
-// ─── Cue sounds ────────────────────────────────────────────────────────────────
+// ─── Tone.js effects bus ────────────────────────────────────────────────────────
+//
+// Shared effects chain for all cue sounds.  Gives everything the feel of
+// propagating through water: reverb for cavernous space, ping-pong delay
+// for sonar echoes, lowpass filter for depth attenuation.
 
-// Sonar ping with two fading echoes
-function playCuePing(ctx: AudioContext, out: GainNode) {
-  const now = ctx.currentTime;
+interface EffectsBus {
+  reverb: Tone.Reverb;
+  delay: Tone.PingPongDelay;
+  lpf: Tone.Filter;
+  channel: Tone.Channel;   // master volume into Tone destination
+}
 
-  function pingPulse(freq: number, delay: number, peak: number, dur: number) {
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.value = freq;
-    g.gain.setValueAtTime(0.00001, now + delay);
-    g.gain.exponentialRampToValueAtTime(peak, now + delay + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.00001, now + delay + dur);
-    osc.connect(g); g.connect(out);
-    osc.start(now + delay);
-    osc.stop(now + delay + dur + 0.05);
+let _bus: EffectsBus | null = null;
+
+async function getEffectsBus(): Promise<EffectsBus> {
+  if (_bus) return _bus;
+
+  const reverb = new Tone.Reverb({ decay: 3.5, wet: 0.35, preDelay: 0.04 });
+  await reverb.generate();
+  const delay = new Tone.PingPongDelay({ delayTime: "8n", feedback: 0.2, wet: 0.15 });
+  const lpf = new Tone.Filter({ frequency: 2800, type: "lowpass", rolloff: -12 });
+  const channel = new Tone.Channel({ volume: -6 }).toDestination();
+
+  // Chain: synth → lpf → reverb → delay → channel → destination
+  lpf.connect(reverb);
+  reverb.connect(delay);
+  delay.connect(channel);
+
+  _bus = { reverb, delay, lpf, channel };
+  return _bus;
+}
+
+function disposeBus() {
+  if (!_bus) return;
+  _bus.reverb.dispose();
+  _bus.delay.dispose();
+  _bus.lpf.dispose();
+  _bus.channel.dispose();
+  _bus = null;
+}
+
+// ─── Cue sounds (Tone.js synthesis) ─────────────────────────────────────────────
+//
+// Each cue creates short-lived Tone.js synths routed through the shared effects
+// bus.  FM synthesis gives metallic / underwater timbres impossible with bare
+// oscillators.  All synths auto-dispose after their envelope finishes.
+
+// Helper: fire-and-forget synth that disposes itself
+function fireOnce(
+  synth: Tone.Synth | Tone.FMSynth | Tone.AMSynth | Tone.MembraneSynth | Tone.MonoSynth,
+  note: string | number,
+  duration: string | number,
+  time?: number,
+  velocity?: number,
+) {
+  synth.triggerAttackRelease(note, duration, time, velocity);
+  const dur = typeof duration === "number" ? duration : Tone.Time(duration).toSeconds();
+  const t = typeof time === "number" ? time : Tone.now();
+  // Dispose well after the tail fades
+  setTimeout(() => { try { synth.dispose(); } catch (_) { /* ok */ } }, (t - Tone.now() + dur + 4) * 1000);
+}
+
+function fireNoise(
+  synth: Tone.NoiseSynth,
+  duration: string | number,
+  time?: number,
+) {
+  synth.triggerAttackRelease(duration, time);
+  const dur = typeof duration === "number" ? duration : Tone.Time(duration).toSeconds();
+  const t = typeof time === "number" ? time : Tone.now();
+  setTimeout(() => { try { synth.dispose(); } catch (_) { /* ok */ } }, (t - Tone.now() + dur + 4) * 1000);
+}
+
+// Sonar ping: FM synth with glassy harmonics + delayed echo via effects bus
+async function playCuePing() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Primary ping — FM gives that metallic sonar ring
+  const ping = new Tone.FMSynth({
+    harmonicity: 3, modulationIndex: 4,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.005, decay: 0.4, sustain: 0, release: 0.6 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.002, decay: 0.3, sustain: 0, release: 0.4 },
+    volume: -14,
+  }).connect(bus.lpf);
+  fireOnce(ping, "E5", 0.5, now);
+
+  // Sub-octave body
+  const sub = new Tone.Synth({
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.01, decay: 0.6, sustain: 0, release: 0.8 },
+    volume: -20,
+  }).connect(bus.lpf);
+  fireOnce(sub, "E4", 0.8, now + 0.02);
+}
+
+// Torpedo launch: membrane thump + rising FM sweep
+async function playCueLaunch() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Pressure thump — membrane synth for punchy transient
+  const thump = new Tone.MembraneSynth({
+    pitchDecay: 0.15, octaves: 3, envelope: { attack: 0.002, decay: 0.25, sustain: 0, release: 0.2 },
+    volume: -10,
+  }).connect(bus.lpf);
+  fireOnce(thump, "C2", 0.25, now);
+
+  // Rising motor sweep — FM for metallic propeller whine
+  const sweep = new Tone.FMSynth({
+    harmonicity: 2.5, modulationIndex: 8,
+    oscillator: { type: "sawtooth4" },
+    envelope: { attack: 0.06, decay: 0.5, sustain: 0.1, release: 0.2 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.08, decay: 0.4, sustain: 0.05, release: 0.15 },
+    volume: -18,
+  }).connect(bus.lpf);
+  sweep.triggerAttackRelease("F2", 0.7, now + 0.05);
+  sweep.frequency.exponentialRampTo("Bb3", 0.6, now + 0.1);
+  setTimeout(() => { try { sweep.dispose(); } catch (_) { /* ok */ } }, 5000);
+}
+
+// Hull damage: metallic impact via MetalSynth + noise burst + FM creak
+async function playCueDamage() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Metallic impact — MetalSynth gives bell-like overtones
+  const impact = new Tone.MetalSynth({
+    envelope: { attack: 0.001, decay: 1.2, release: 0.8 },
+    harmonicity: 3.1, modulationIndex: 16, resonance: 2800, octaves: 1.5,
+    volume: -12,
+  }).connect(bus.lpf);
+  impact.frequency.value = 140;
+  impact.triggerAttackRelease("8n", now);
+  setTimeout(() => { try { impact.dispose(); } catch (_) { /* ok */ } }, 5000);
+
+  // Hull noise burst
+  const burst = new Tone.NoiseSynth({
+    noise: { type: "brown" },
+    envelope: { attack: 0.003, decay: 0.25, sustain: 0, release: 0.15 },
+    volume: -14,
+  }).connect(bus.lpf);
+  fireNoise(burst, 0.3, now);
+
+  // Structural creak — FM with slow wobble
+  const creak = new Tone.FMSynth({
+    harmonicity: 1.5, modulationIndex: 3,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.15, decay: 1.5, sustain: 0, release: 0.8 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.2, decay: 1.0, sustain: 0.1, release: 0.5 },
+    volume: -22,
+  }).connect(bus.lpf);
+  fireOnce(creak, "D2", 1.8, now + 0.18);
+}
+
+// Depth charge: distant underwater boom — membrane + reverb-heavy noise
+async function playCueDepthCharge() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Deep boom
+  const boom = new Tone.MembraneSynth({
+    pitchDecay: 0.5, octaves: 4,
+    envelope: { attack: 0.005, decay: 0.8, sustain: 0, release: 1.0 },
+    volume: -8,
+  }).connect(bus.lpf);
+  fireOnce(boom, "E1", 1.0, now);
+
+  // Rumble splash — brown noise through filter
+  const rumble = new Tone.NoiseSynth({
+    noise: { type: "brown" },
+    envelope: { attack: 0.01, decay: 0.7, sustain: 0.1, release: 0.5 },
+    volume: -12,
+  }).connect(bus.lpf);
+  fireNoise(rumble, 0.9, now + 0.01);
+
+  // Echoing tail
+  const tail = new Tone.FMSynth({
+    harmonicity: 0.5, modulationIndex: 2,
+    oscillator: { type: "triangle" },
+    envelope: { attack: 0.2, decay: 2.0, sustain: 0, release: 0.5 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.3, decay: 1.5, sustain: 0, release: 0.3 },
+    volume: -20,
+  }).connect(bus.lpf);
+  fireOnce(tail, "B1", 2.2, now + 0.3);
+}
+
+// Monster: infrasonic FM pulse + dissonant harmonics + noise breath
+async function playCueMonster() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Infrasonic FM pulse — the creature's presence
+  const pulse = new Tone.FMSynth({
+    harmonicity: 0.5, modulationIndex: 6,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.3, decay: 1.5, sustain: 0.1, release: 0.8 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.4, decay: 1.0, sustain: 0.2, release: 0.6 },
+    volume: -10,
+  }).connect(bus.lpf);
+  fireOnce(pulse, 22, 2.2, now);
+
+  // Dissonant overtone shimmer
+  const shimmer = new Tone.AMSynth({
+    harmonicity: 2.7,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.15, decay: 1.6, sustain: 0, release: 0.6 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.2, decay: 1.2, sustain: 0.1, release: 0.4 },
+    volume: -22,
+  }).connect(bus.lpf);
+  fireOnce(shimmer, "F#1", 1.8, now + 0.1);
+
+  // Bio-acoustic breath — filtered noise swell
+  const breath = new Tone.NoiseSynth({
+    noise: { type: "brown" },
+    envelope: { attack: 0.5, decay: 1.2, sustain: 0.1, release: 0.4 },
+    volume: -18,
+  }).connect(bus.lpf);
+  fireNoise(breath, 1.5, now + 0.5);
+}
+
+// Kill confirmation: ascending FM arpeggio with warm reverb tail
+async function playCueSuccess() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+  const notes = ["A4", "C#5", "E5", "A5"] as const;
+
+  for (let i = 0; i < notes.length; i++) {
+    const synth = new Tone.FMSynth({
+      harmonicity: 2, modulationIndex: 1.5,
+      oscillator: { type: "triangle" },
+      envelope: { attack: 0.005, decay: 0.35, sustain: 0.05, release: 0.3 },
+      modulation: { type: "sine" },
+      modulationEnvelope: { attack: 0.01, decay: 0.2, sustain: 0, release: 0.2 },
+      volume: -16,
+    }).connect(bus.lpf);
+    fireOnce(synth, notes[i], 0.4, now + i * 0.115);
   }
 
-  // Primary
-  pingPulse(660, 0,    0.055, 0.50);
-  pingPulse(330, 0.02, 0.030, 0.80);
-  // Echo 1 — 320ms delay, 38% gain
-  pingPulse(660, 0.32, 0.020, 0.42);
-  pingPulse(330, 0.34, 0.011, 0.65);
-  // Echo 2 — 650ms delay, 12% gain
-  pingPulse(660, 0.65, 0.007, 0.30);
-  pingPulse(330, 0.67, 0.004, 0.45);
+  // Warm pad beneath
+  const pad = new Tone.Synth({
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.08, decay: 0.5, sustain: 0, release: 0.4 },
+    volume: -24,
+  }).connect(bus.lpf);
+  fireOnce(pad, "A3", 0.7, now + 0.05);
 }
 
-// Torpedo: sub-bass thump + rising sawtooth sweep
-function playCueLaunch(ctx: AudioContext, out: GainNode) {
-  const now = ctx.currentTime;
-
-  // Pressure thump
-  const thump = ctx.createOscillator();
-  const tg = ctx.createGain();
-  thump.type = "sine";
-  thump.frequency.setValueAtTime(130, now);
-  thump.frequency.exponentialRampToValueAtTime(28, now + 0.22);
-  tg.gain.setValueAtTime(0.00001, now);
-  tg.gain.exponentialRampToValueAtTime(0.09, now + 0.007);
-  tg.gain.exponentialRampToValueAtTime(0.00001, now + 0.24);
-  thump.connect(tg); tg.connect(out);
-  thump.start(now); thump.stop(now + 0.28);
-
-  // Torpedo run — rising sawtooth through LP filter
-  const sweep = ctx.createOscillator();
-  const sf = ctx.createBiquadFilter();
-  const sg = ctx.createGain();
-  sweep.type = "sawtooth";
-  sweep.frequency.setValueAtTime(88, now + 0.06);
-  sweep.frequency.exponentialRampToValueAtTime(240, now + 0.7);
-  sf.type = "lowpass";
-  sf.frequency.value = 420;
-  sg.gain.setValueAtTime(0.00001, now + 0.05);
-  sg.gain.exponentialRampToValueAtTime(0.040, now + 0.12);
-  sg.gain.exponentialRampToValueAtTime(0.00001, now + 0.78);
-  sweep.connect(sf); sf.connect(sg); sg.connect(out);
-  sweep.start(now + 0.05); sweep.stop(now + 0.82);
+// Terminal keypress: sharp transient click
+async function playCueTerminal() {
+  const bus = await getEffectsBus();
+  const synth = new Tone.MetalSynth({
+    envelope: { attack: 0.001, decay: 0.04, release: 0.01 },
+    harmonicity: 5, modulationIndex: 20, resonance: 4000, octaves: 0.5,
+    volume: -28,
+  }).connect(bus.lpf);
+  synth.frequency.value = 1800;
+  synth.triggerAttackRelease("32n", Tone.now());
+  setTimeout(() => { try { synth.dispose(); } catch (_) { /* ok */ } }, 2000);
 }
 
-// Hull impact: noise burst + metallic ring + structural creak
-function playCueDamage(ctx: AudioContext, out: GainNode, pink: AudioBuffer) {
-  const now = ctx.currentTime;
+// Explosion: deep underwater detonation — massive membrane + FM rumble + noise debris
+async function playCueExplosion() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
 
-  // Noise burst (bandpass: the thud)
-  const ns = ctx.createBufferSource();
-  const nf = ctx.createBiquadFilter();
-  const ng = ctx.createGain();
-  ns.buffer = pink;
-  nf.type = "bandpass"; nf.frequency.value = 170; nf.Q.value = 0.55;
-  ng.gain.setValueAtTime(0.00001, now);
-  ng.gain.exponentialRampToValueAtTime(0.10, now + 0.005);
-  ng.gain.exponentialRampToValueAtTime(0.00001, now + 0.32);
-  ns.connect(nf); nf.connect(ng); ng.connect(out);
-  ns.start(now); ns.stop(now + 0.36);
+  // Detonation — heavy membrane hit
+  const det = new Tone.MembraneSynth({
+    pitchDecay: 0.3, octaves: 5,
+    envelope: { attack: 0.002, decay: 0.6, sustain: 0.05, release: 0.8 },
+    volume: -6,
+  }).connect(bus.lpf);
+  fireOnce(det, "C1", 0.8, now);
 
-  // Metallic hull ring
-  const ring = ctx.createOscillator();
-  const rg = ctx.createGain();
-  ring.type = "sawtooth";
-  ring.frequency.value = 148;
-  rg.gain.setValueAtTime(0.00001, now + 0.04);
-  rg.gain.exponentialRampToValueAtTime(0.033, now + 0.06);
-  rg.gain.exponentialRampToValueAtTime(0.00001, now + 1.5);
-  ring.connect(rg); rg.connect(out);
-  ring.start(now + 0.04); ring.stop(now + 1.55);
+  // Debris crackle — white noise burst
+  const debris = new Tone.NoiseSynth({
+    noise: { type: "white" },
+    envelope: { attack: 0.01, decay: 0.4, sustain: 0.05, release: 0.2 },
+    volume: -10,
+  }).connect(bus.lpf);
+  fireNoise(debris, 0.5, now + 0.02);
 
-  // Second harmonic shimmer
-  const ring2 = ctx.createOscillator();
-  const rg2 = ctx.createGain();
-  ring2.type = "sine";
-  ring2.frequency.value = 296;
-  rg2.gain.setValueAtTime(0.00001, now + 0.06);
-  rg2.gain.exponentialRampToValueAtTime(0.014, now + 0.09);
-  rg2.gain.exponentialRampToValueAtTime(0.00001, now + 1.1);
-  ring2.connect(rg2); rg2.connect(out);
-  ring2.start(now + 0.06); ring2.stop(now + 1.15);
+  // Underwater pressure wave — FM sub-bass
+  const wave = new Tone.FMSynth({
+    harmonicity: 0.5, modulationIndex: 4,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.04, decay: 1.5, sustain: 0, release: 0.8 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.05, decay: 1.0, sustain: 0, release: 0.5 },
+    volume: -12,
+  }).connect(bus.lpf);
+  fireOnce(wave, "E1", 2.0, now + 0.05);
 
-  // Structural creak (LFO-wobbled low sine — the hull flexing)
-  const creak = ctx.createOscillator();
-  const creakLfo = ctx.createOscillator();
-  const clf = ctx.createGain();
-  const cg = ctx.createGain();
-  creak.type = "sine"; creak.frequency.value = 86;
-  creakLfo.type = "sine"; creakLfo.frequency.value = 4.2;
-  clf.gain.value = 20; // LFO depth in Hz
-  cg.gain.setValueAtTime(0.00001, now + 0.18);
-  cg.gain.exponentialRampToValueAtTime(0.020, now + 0.28);
-  cg.gain.exponentialRampToValueAtTime(0.00001, now + 2.1);
-  creakLfo.connect(clf); clf.connect(creak.frequency);
-  creak.connect(cg); cg.connect(out);
-  creakLfo.start(now + 0.16); creak.start(now + 0.18);
-  creak.stop(now + 2.2); creakLfo.stop(now + 2.2);
+  // Reverberant tail — low triangle rumble
+  const tail = new Tone.Synth({
+    oscillator: { type: "triangle" },
+    envelope: { attack: 0.1, decay: 1.8, sustain: 0, release: 0.5 },
+    volume: -20,
+  }).connect(bus.lpf);
+  fireOnce(tail, "B0", 2.0, now + 0.15);
 }
 
-// Depth charge: distant boom with echoing rumble
-function playCueDepthCharge(ctx: AudioContext, out: GainNode, pink: AudioBuffer) {
-  const now = ctx.currentTime;
+// Proximity alert: urgent double-chirp — FM for that electronic sonar feel
+async function playCueProximityAlert() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
 
-  // Low frequency impact boom
-  const boom = ctx.createOscillator();
-  const bg = ctx.createGain();
-  boom.type = "sine";
-  boom.frequency.setValueAtTime(60, now);
-  boom.frequency.exponentialRampToValueAtTime(25, now + 0.8);
-  bg.gain.setValueAtTime(0.00001, now);
-  bg.gain.exponentialRampToValueAtTime(0.08, now + 0.02);
-  bg.gain.exponentialRampToValueAtTime(0.00001, now + 1.2);
-  boom.connect(bg); bg.connect(out);
-  boom.start(now); boom.stop(now + 1.3);
-
-  // Noise burst — the splash/rumble
-  const ns = ctx.createBufferSource();
-  const nf = ctx.createBiquadFilter();
-  const ng = ctx.createGain();
-  ns.buffer = pink;
-  nf.type = "lowpass"; nf.frequency.value = 200; nf.Q.value = 0.7;
-  ng.gain.setValueAtTime(0.00001, now + 0.01);
-  ng.gain.exponentialRampToValueAtTime(0.06, now + 0.03);
-  ng.gain.exponentialRampToValueAtTime(0.00001, now + 0.9);
-  ns.connect(nf); nf.connect(ng); ng.connect(out);
-  ns.start(now); ns.stop(now + 1.0);
-
-  // Echoing rumble tail
-  const echo = ctx.createOscillator();
-  const eg = ctx.createGain();
-  echo.type = "triangle";
-  echo.frequency.value = 38;
-  eg.gain.setValueAtTime(0.00001, now + 0.3);
-  eg.gain.exponentialRampToValueAtTime(0.025, now + 0.4);
-  eg.gain.exponentialRampToValueAtTime(0.00001, now + 2.5);
-  echo.connect(eg); eg.connect(out);
-  echo.start(now + 0.3); echo.stop(now + 2.6);
-}
-
-// Monster: infrasonic pulse + harmonic series + low noise breath
-function playCueMonster(ctx: AudioContext, out: GainNode, pink: AudioBuffer) {
-  const now = ctx.currentTime;
-
-  // Infrasonic felt-bass pulse
-  const pulse = ctx.createOscillator();
-  const pg = ctx.createGain();
-  pulse.type = "sine"; pulse.frequency.value = 22;
-  pg.gain.setValueAtTime(0.00001, now);
-  pg.gain.exponentialRampToValueAtTime(0.075, now + 0.35);
-  pg.gain.exponentialRampToValueAtTime(0.00001, now + 2.2);
-  pulse.connect(pg); pg.connect(out);
-  pulse.start(now); pulse.stop(now + 2.3);
-
-  // Harmonic overtone series (44, 66, 88 Hz — slow reveal)
-  const harmonics: [number, number, number, number][] = [
-    [44, 0.04, 0.10, 0.035],
-    [66, 0.02, 0.22, 0.020],
-    [88, 0.02, 0.38, 0.010],
-  ];
-  for (const [freq, riseTime, delay, peak] of harmonics) {
-    const h = ctx.createOscillator();
-    const hg = ctx.createGain();
-    h.type = "sine"; h.frequency.value = freq;
-    hg.gain.setValueAtTime(0.00001, now + delay);
-    hg.gain.exponentialRampToValueAtTime(peak, now + delay + riseTime);
-    hg.gain.exponentialRampToValueAtTime(0.00001, now + delay + 1.8);
-    h.connect(hg); hg.connect(out);
-    h.start(now + delay); h.stop(now + delay + 1.9);
+  for (let i = 0; i < 2; i++) {
+    const chirp = new Tone.FMSynth({
+      harmonicity: 3, modulationIndex: 2,
+      oscillator: { type: "sine" },
+      envelope: { attack: 0.003, decay: 0.08 + i * 0.03, sustain: 0, release: 0.05 },
+      modulation: { type: "sine" },
+      modulationEnvelope: { attack: 0.002, decay: 0.06, sustain: 0, release: 0.04 },
+      volume: -14,
+    }).connect(bus.lpf);
+    fireOnce(chirp, i === 0 ? "A5" : "C#6", 0.12 + i * 0.03, now + i * 0.15);
   }
 
-  // Bio-acoustic noise breath (very low-passed)
-  const breath = ctx.createBufferSource();
-  const bf = ctx.createBiquadFilter();
-  const bg = ctx.createGain();
-  breath.buffer = pink;
-  bf.type = "lowpass"; bf.frequency.value = 72;
-  bg.gain.setValueAtTime(0.00001, now + 0.55);
-  bg.gain.exponentialRampToValueAtTime(0.048, now + 1.0);
-  bg.gain.exponentialRampToValueAtTime(0.00001, now + 1.9);
-  breath.connect(bf); bf.connect(bg); bg.connect(out);
-  breath.start(now + 0.5); breath.stop(now + 2.0);
+  // Undertone body
+  const body = new Tone.Synth({
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.01, decay: 0.2, sustain: 0, release: 0.1 },
+    volume: -24,
+  }).connect(bus.lpf);
+  fireOnce(body, "A3", 0.25, now);
 }
 
-// Kill confirmation: bright ascending four-note arpeggio
-function playCueSuccess(ctx: AudioContext, out: GainNode) {
-  const now = ctx.currentTime;
-  const notes = [420, 560, 700, 840] as const;
-  notes.forEach((freq, i) => {
-    const delay = i * 0.115;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = "triangle"; osc.frequency.value = freq;
-    g.gain.setValueAtTime(0.00001, now + delay);
-    g.gain.exponentialRampToValueAtTime(0.048, now + delay + 0.010);
-    g.gain.exponentialRampToValueAtTime(0.00001, now + delay + 0.52);
-    osc.connect(g); g.connect(out);
-    osc.start(now + delay); osc.stop(now + delay + 0.57);
-  });
-  // Warm shimmer beneath
-  const shimmer = ctx.createOscillator();
-  const sg = ctx.createGain();
-  shimmer.type = "sine"; shimmer.frequency.value = 210;
-  sg.gain.setValueAtTime(0.00001, now + 0.05);
-  sg.gain.exponentialRampToValueAtTime(0.020, now + 0.15);
-  sg.gain.exponentialRampToValueAtTime(0.00001, now + 0.7);
-  shimmer.connect(sg); sg.connect(out);
-  shimmer.start(now + 0.05); shimmer.stop(now + 0.75);
+// Contact new: soft sonar blip with FM shimmer
+async function playCueContactNew() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  const blip = new Tone.FMSynth({
+    harmonicity: 4, modulationIndex: 1,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.002, decay: 0.08, sustain: 0, release: 0.05 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.002, decay: 0.05, sustain: 0, release: 0.03 },
+    volume: -18,
+  }).connect(bus.lpf);
+  fireOnce(blip, "D6", 0.1, now);
+
+  // Lower harmonic echo
+  const echo = new Tone.Synth({
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.005, decay: 0.12, sustain: 0, release: 0.08 },
+    volume: -26,
+  }).connect(bus.lpf);
+  fireOnce(echo, "D5", 0.15, now + 0.04);
 }
 
-// Terminal keypress: sharp, short transient
-function playCueTerminal(ctx: AudioContext, out: GainNode) {
-  const now = ctx.currentTime;
-  const osc = ctx.createOscillator();
-  const g = ctx.createGain();
-  osc.type = "square"; osc.frequency.value = 1760;
-  g.gain.setValueAtTime(0.00001, now);
-  g.gain.exponentialRampToValueAtTime(0.016, now + 0.002);
-  g.gain.exponentialRampToValueAtTime(0.00001, now + 0.055);
-  osc.connect(g); g.connect(out);
-  osc.start(now); osc.stop(now + 0.065);
+// Hull scrape: MetalSynth grinding + noise + FM groan
+async function playCueHullScrape() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Metallic grinding — MetalSynth at low frequency
+  const grind = new Tone.MetalSynth({
+    envelope: { attack: 0.01, decay: 0.5, release: 0.3 },
+    harmonicity: 2.4, modulationIndex: 12, resonance: 1200, octaves: 2,
+    volume: -14,
+  }).connect(bus.lpf);
+  grind.frequency.value = 200;
+  grind.triggerAttackRelease(0.6, now);
+  setTimeout(() => { try { grind.dispose(); } catch (_) { /* ok */ } }, 4000);
+
+  // Scraping noise
+  const scrape = new Tone.NoiseSynth({
+    noise: { type: "pink" },
+    envelope: { attack: 0.02, decay: 0.35, sustain: 0.1, release: 0.15 },
+    volume: -14,
+  }).connect(bus.lpf);
+  fireNoise(scrape, 0.5, now);
+
+  // Low structural groan
+  const groan = new Tone.FMSynth({
+    harmonicity: 1.3, modulationIndex: 2,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.05, decay: 0.6, sustain: 0, release: 0.3 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.08, decay: 0.4, sustain: 0, release: 0.2 },
+    volume: -22,
+  }).connect(bus.lpf);
+  fireOnce(groan, "C2", 0.8, now + 0.05);
+}
+
+// Ballast: rushing water noise + membrane thud + hiss
+async function playCueBallast() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Rushing water — filtered noise swell
+  const rush = new Tone.NoiseSynth({
+    noise: { type: "brown" },
+    envelope: { attack: 0.06, decay: 0.8, sustain: 0.2, release: 0.4 },
+    volume: -10,
+  }).connect(bus.lpf);
+  fireNoise(rush, 1.2, now);
+
+  // Tank thud
+  const thud = new Tone.MembraneSynth({
+    pitchDecay: 0.1, octaves: 2,
+    envelope: { attack: 0.002, decay: 0.2, sustain: 0, release: 0.15 },
+    volume: -14,
+  }).connect(bus.lpf);
+  fireOnce(thud, "F1", 0.25, now + 0.02);
+
+  // Valve hiss
+  const hiss = new Tone.NoiseSynth({
+    noise: { type: "white" },
+    envelope: { attack: 0.03, decay: 0.4, sustain: 0.05, release: 0.2 },
+    volume: -22,
+  }).connect(bus.lpf);
+  fireNoise(hiss, 0.5, now + 0.05);
+}
+
+// Warning klaxon: FM square-ish pulses
+async function playCueWarning() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+  const pattern: [string, number][] = [["C5", 0], ["E5", 0.20], ["C5", 0.40]];
+
+  for (const [note, delay] of pattern) {
+    const klax = new Tone.FMSynth({
+      harmonicity: 1, modulationIndex: 5,
+      oscillator: { type: "square4" },
+      envelope: { attack: 0.005, decay: 0.12, sustain: 0.02, release: 0.05 },
+      modulation: { type: "sine" },
+      modulationEnvelope: { attack: 0.005, decay: 0.08, sustain: 0, release: 0.04 },
+      volume: -16,
+    }).connect(bus.lpf);
+    fireOnce(klax, note, 0.15, now + delay);
+  }
+}
+
+// Torpedo incoming: descending FM whine + noise whoosh + alert ping
+async function playCueTorpedoIncoming() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Descending motor whine
+  const whine = new Tone.FMSynth({
+    harmonicity: 3, modulationIndex: 6,
+    oscillator: { type: "sawtooth4" },
+    envelope: { attack: 0.04, decay: 0.6, sustain: 0.05, release: 0.2 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.05, decay: 0.5, sustain: 0.1, release: 0.15 },
+    volume: -14,
+  }).connect(bus.lpf);
+  whine.triggerAttackRelease("D5", 0.8, now);
+  whine.frequency.exponentialRampTo("D3", 0.6, now + 0.1);
+  setTimeout(() => { try { whine.dispose(); } catch (_) { /* ok */ } }, 5000);
+
+  // Water displacement burst
+  const whoosh = new Tone.NoiseSynth({
+    noise: { type: "pink" },
+    envelope: { attack: 0.05, decay: 0.3, sustain: 0.1, release: 0.2 },
+    volume: -14,
+  }).connect(bus.lpf);
+  fireNoise(whoosh, 0.5, now + 0.1);
+
+  // Sharp alert ping
+  const alert = new Tone.FMSynth({
+    harmonicity: 4, modulationIndex: 1,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.002, decay: 0.06, sustain: 0, release: 0.03 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.002, decay: 0.04, sustain: 0, release: 0.02 },
+    volume: -16,
+  }).connect(bus.lpf);
+  fireOnce(alert, "A6", 0.07, now);
 }
 
 // ─── Shepard tone (descending ladder) ─────────────────────────────────────────
@@ -744,19 +987,25 @@ export function useAudioEngine(muted: boolean, state: GameState | null, corrupti
 
   const playCue = async (cue: AudioCue | null) => {
     if (!cue || muted) return;
-    const ctx = await ensureContext();
-    if (!ctx || !masterRef.current) return;
-    const out = masterRef.current;
-    const pink = pinkRef.current!;
+    // Ensure both the raw AudioContext (for ambient layers) and Tone.js are started
+    await ensureContext();
+    await Tone.start();
 
     switch (cue) {
-      case "ping":     playCuePing(ctx, out); break;
-      case "launch":   playCueLaunch(ctx, out); break;
-      case "damage":   playCueDamage(ctx, out, pink); break;
-      case "monster":  playCueMonster(ctx, out, pink); break;
-      case "success":  playCueSuccess(ctx, out); break;
-      case "terminal": playCueTerminal(ctx, out); break;
-      case "depth-charge": playCueDepthCharge(ctx, out, pink); break;
+      case "ping":             void playCuePing(); break;
+      case "launch":           void playCueLaunch(); break;
+      case "damage":           void playCueDamage(); break;
+      case "monster":          void playCueMonster(); break;
+      case "success":          void playCueSuccess(); break;
+      case "terminal":         void playCueTerminal(); break;
+      case "depth-charge":     void playCueDepthCharge(); break;
+      case "explosion":        void playCueExplosion(); break;
+      case "proximity-alert":  void playCueProximityAlert(); break;
+      case "contact-new":      void playCueContactNew(); break;
+      case "hull-scrape":      void playCueHullScrape(); break;
+      case "ballast":          void playCueBallast(); break;
+      case "warning":          void playCueWarning(); break;
+      case "torpedo-incoming":  void playCueTorpedoIncoming(); break;
     }
   };
 
@@ -766,20 +1015,23 @@ export function useAudioEngine(muted: boolean, state: GameState | null, corrupti
     updateAmbientLayers(ambientRef.current, state, ctxRef.current, corruption, intensity);
   });
 
-  // Mute/unmute via master gain fade
+  // Mute/unmute via master gain fade (both raw AudioContext ambient + Tone.js cues)
   useEffect(() => {
     if (!masterRef.current || !ctxRef.current) return;
     const now = ctxRef.current.currentTime;
     masterRef.current.gain.setTargetAtTime(muted ? 0.00001 : 0.8, now, 0.3);
+    // Tone.js destination mute
+    Tone.getDestination().volume.rampTo(muted ? -Infinity : -6, 0.3);
   }, [muted]);
 
-  // Clean up AudioContext on unmount
+  // Clean up AudioContext + Tone.js effects bus on unmount
   useEffect(() => {
     return () => {
       if (ambientRef.current) {
         stopAmbientLayers(ambientRef.current);
         ambientRef.current = null;
       }
+      disposeBus();
       void ctxRef.current?.close();
     };
   }, []);
