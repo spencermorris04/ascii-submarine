@@ -12,8 +12,6 @@ import {
   deriveCrewStress,
   reassignCrew,
   crewStatusSummary,
-  EMPTY_CREW_ROSTER,
-  DEFAULT_STATION_EFFICIENCY,
 } from "./crew";
 import { checkCrewEvents, resolveDilemma } from "./crew-events";
 import { createInitialState, gameReducer } from "./engine";

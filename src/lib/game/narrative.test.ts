@@ -51,6 +51,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     },
     contacts: [],
     depthCharges: [],
+    incomingTorpedoes: [],
     torpedoTrails: [],
     objective: {
       requiredSubs: 2,

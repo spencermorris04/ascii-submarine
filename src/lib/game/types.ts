@@ -256,6 +256,29 @@ export interface DepthCharge {
   exploded: boolean;
 }
 
+/** Enemy torpedo projectile traveling toward the player */
+export interface IncomingTorpedo {
+  id: string;
+  /** Origin position (where the enemy fired from) */
+  startX: number;
+  startY: number;
+  /** Target position (player position at time of firing) */
+  targetX: number;
+  targetY: number;
+  /** Current interpolated position */
+  x: number;
+  y: number;
+  depth: DepthBand;
+  createdTick: number;
+  /** Total ticks to reach target */
+  duration: number;
+  /** Damage on impact */
+  damage: number;
+  /** Source label for log messages */
+  sourceLabel: string;
+  exploded: boolean;
+}
+
 /** Visual-only torpedo trail rendered on radar after firing */
 export interface TorpedoTrail {
   id: string;
@@ -379,6 +402,7 @@ export interface GameState {
   player: PlayerState;
   contacts: Contact[];
   depthCharges: DepthCharge[];
+  incomingTorpedoes: IncomingTorpedo[];
   torpedoTrails: TorpedoTrail[];
   objective: MissionObjective;
   transcript: TerminalEntry[];

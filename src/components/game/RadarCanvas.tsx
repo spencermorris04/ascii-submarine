@@ -35,6 +35,10 @@ const COL_TARGET_LOCK = "rgba(255, 220, 80, 0.9)";
 const COL_TARGET_TRACK = "rgba(255, 220, 80, 0.5)";
 const COL_TORPEDO = "rgba(255, 120, 60, 0.95)";
 const COL_TORPEDO_TRAIL = "rgba(255, 100, 40, 0.3)";
+const COL_INCOMING = "rgba(255, 60, 60, 0.95)";
+const COL_INCOMING_TRAIL = "rgba(255, 60, 60, 0.3)";
+const COL_DC = "rgba(255, 180, 80, 0.9)";
+const COL_DC_OUTER = "rgba(255, 180, 80, 0.4)";
 const COL_RANGE_RING = "rgba(255, 220, 80, 0.12)";
 const COL_LOCK_GAIN = "rgba(80, 255, 120, 0.7)";
 const COL_LOCK_LOSE = "rgba(255, 80, 60, 0.7)";
@@ -394,6 +398,10 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
 
       // ── Layer 6b: Torpedo trails ──────────────────────────────────────────
       renderTorpedoTrails(ctx, state, cxPx, cyPx, worldScale, tickFrac);
+
+      // ── Layer 6c: Incoming torpedoes & depth charges ────────────────────
+      renderIncomingTorpedoes(ctx, state, cxPx, cyPx, worldScale, tickFrac);
+      renderDepthCharges(ctx, state, cxPx, cyPx, worldScale, tickFrac);
 
       // ── Layer 7: Player marker ────────────────────────────────────────────
       const hdgLen = snap(displayR * 0.18);
@@ -926,6 +934,165 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
           ctx.stroke();
           ctx.restore();
         }
+      }
+    }
+
+    // ── Incoming torpedo rendering ─────────────────────────────────────────
+    function renderIncomingTorpedoes(
+      ctx: CanvasRenderingContext2D,
+      st: GameState,
+      cxPx: number, cyPx: number,
+      wScale: number,
+      tFrac: number,
+    ) {
+      const headRad = (st.player.heading * Math.PI) / 180;
+      const cosH = Math.cos(-headRad);
+      const sinH = Math.sin(-headRad);
+
+      for (const torp of st.incomingTorpedoes) {
+        const elapsed = (st.tick - torp.createdTick) + tFrac;
+        const progress = Math.min(1, elapsed / torp.duration);
+        const fadeOut = torp.exploded
+          ? Math.max(0, 1 - (elapsed - torp.duration) / 3)
+          : 1;
+        if (fadeOut <= 0) continue;
+
+        // Convert world positions to radar-relative (heading-up)
+        const sdx = torp.startX - st.player.x;
+        const sdy = torp.startY - st.player.y;
+        const tdx = torp.targetX - st.player.x;
+        const tdy = torp.targetY - st.player.y;
+        const sx0 = snap(cxPx + (sdx * cosH - sdy * sinH) * wScale);
+        const sy0 = snap(cyPx + (sdx * sinH + sdy * cosH) * wScale);
+        const sx1 = snap(cxPx + (tdx * cosH - tdy * sinH) * wScale);
+        const sy1 = snap(cyPx + (tdx * sinH + tdy * cosH) * wScale);
+
+        // Current torpedo position
+        const tx = snap(sx0 + (sx1 - sx0) * progress);
+        const ty = snap(sy0 + (sy1 - sy0) * progress);
+
+        // Wake trail
+        if (progress > 0.05) {
+          const trailStart = Math.max(0, progress - 0.4);
+          const tsx = snap(sx0 + (sx1 - sx0) * trailStart);
+          const tsy = snap(sy0 + (sy1 - sy0) * trailStart);
+          ctx.save();
+          ctx.strokeStyle = COL_INCOMING_TRAIL;
+          ctx.lineWidth = 2;
+          ctx.globalAlpha = fadeOut * 0.6;
+          ctx.setLineDash([3, 5]);
+          ctx.beginPath();
+          ctx.moveTo(tsx, tsy);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+
+        // Torpedo blip (moving)
+        if (progress < 1) {
+          ctx.save();
+          ctx.fillStyle = COL_INCOMING;
+          ctx.shadowColor = COL_INCOMING;
+          ctx.shadowBlur = 10;
+          ctx.globalAlpha = fadeOut;
+          // Diamond shape (like player torpedo but red)
+          ctx.beginPath();
+          ctx.moveTo(tx, ty - 5);
+          ctx.lineTo(tx + 4, ty);
+          ctx.lineTo(tx, ty + 5);
+          ctx.lineTo(tx - 4, ty);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+
+          // Blinking "!" label
+          const blink = Math.floor(elapsed * 3) % 2 === 0;
+          if (blink) {
+            ctx.save();
+            ctx.font = "bold 9px monospace";
+            ctx.textAlign = "center";
+            ctx.fillStyle = COL_INCOMING;
+            ctx.globalAlpha = fadeOut * 0.9;
+            ctx.fillText("!", tx, ty - 8);
+            ctx.restore();
+          }
+        }
+
+        // Impact flash
+        if (torp.exploded && fadeOut > 0.3) {
+          const flashR = snap(8 + (1 - fadeOut) * 12);
+          ctx.save();
+          ctx.globalAlpha = fadeOut * 0.8;
+          ctx.strokeStyle = COL_INCOMING;
+          ctx.lineWidth = 2;
+          ctx.shadowColor = COL_INCOMING;
+          ctx.shadowBlur = 14;
+          ctx.beginPath();
+          ctx.moveTo(sx1 - flashR, sy1);
+          ctx.lineTo(sx1 + flashR, sy1);
+          ctx.moveTo(sx1, sy1 - flashR);
+          ctx.lineTo(sx1, sy1 + flashR);
+          ctx.moveTo(sx1 - flashR * 0.7, sy1 - flashR * 0.7);
+          ctx.lineTo(sx1 + flashR * 0.7, sy1 + flashR * 0.7);
+          ctx.moveTo(sx1 + flashR * 0.7, sy1 - flashR * 0.7);
+          ctx.lineTo(sx1 - flashR * 0.7, sy1 + flashR * 0.7);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    // ── Depth charge rendering ──────────────────────────────────────────────
+    function renderDepthCharges(
+      ctx: CanvasRenderingContext2D,
+      st: GameState,
+      cxPx: number, cyPx: number,
+      wScale: number,
+      tFrac: number,
+    ) {
+      const headRad = (st.player.heading * Math.PI) / 180;
+      const cosH = Math.cos(-headRad);
+      const sinH = Math.sin(-headRad);
+
+      for (const dc of st.depthCharges) {
+        if (dc.exploded) continue;
+
+        // Convert world position to radar-relative
+        const dx = dc.x - st.player.x;
+        const dy = dc.y - st.player.y;
+        const rx = snap(cxPx + (dx * cosH - dy * sinH) * wScale);
+        const ry = snap(cyPx + (dx * sinH + dy * cosH) * wScale);
+
+        // Pulsing effect as it sinks
+        const pulse = 0.6 + 0.4 * Math.sin(((st.tick + tFrac) * 0.3));
+
+        ctx.save();
+        ctx.globalAlpha = pulse;
+
+        // Outer ring (sonar echo)
+        ctx.strokeStyle = COL_DC_OUTER;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(rx, ry, 6, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Inner dot
+        ctx.fillStyle = COL_DC;
+        ctx.shadowColor = COL_DC;
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.arc(rx, ry, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // "DC" label
+        ctx.font = "bold 7px monospace";
+        ctx.textAlign = "center";
+        ctx.fillStyle = COL_DC;
+        ctx.globalAlpha = 0.7;
+        ctx.fillText("DC", rx, ry - 9);
+
+        ctx.restore();
       }
     }
 

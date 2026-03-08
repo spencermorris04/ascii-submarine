@@ -9,7 +9,7 @@ import type {
   ParsedCommand,
   StationId,
 } from "./types";
-import { crewStatusSummary, crewMemberDetail } from "./crew";
+import { crewStatusSummary } from "./crew";
 import {
   generateNarrativeStatus,
   generateCaptainsLog,
@@ -810,8 +810,8 @@ export const dialogueRules: DialogueRule[] = [
         .sort((a, b) => a.d - b.d)[0];
       if (!closest) return ["It moved. I lost the outline."];
       return [
-        `Unclassified mass at range ${closest.d.toFixed(1)}. Closing. It tracks mechanical vibration. Reduce noise — it may lose the fix.`,
-        `Class V contact — ${closest.d.toFixed(1)} units and approaching. The Listeners orient toward sound. Go quiet.`,
+        `Unclassified mass at range ${closest.d.toFixed(1)}. Closing. Open the gap now — flank will outrun it, quiet will not.`,
+        `Class V contact — ${closest.d.toFixed(1)} units and approaching. It is faster than standard, slower than flank. Speed up.`,
       ];
     },
   },
@@ -1755,7 +1755,7 @@ export const dialogueRules: DialogueRule[] = [
     priority: 59,
     keywords: ["r1", "r2", "r3"],
     tone: "info",
-    responseFactory: ({ state, command }) => {
+    responseFactory: ({ state }) => {
       if (!state.crewRoster.activeDilemma) return ["No active dilemma."];
       return ["Decision noted."];
     },

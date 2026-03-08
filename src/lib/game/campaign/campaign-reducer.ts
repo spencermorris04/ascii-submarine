@@ -3,7 +3,6 @@ import { defaultUnlockRecord, mergeUnlockRecord } from "../storage";
 import type {
   CampaignAction,
   CampaignState,
-  CrewMember,
   GameState,
   RunState,
   UnlockRecord,
@@ -16,7 +15,6 @@ import {
   generateRecruitPool,
   recruitCost,
   computeStationEfficiency,
-  EMPTY_CREW_ROSTER,
 } from "../crew";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

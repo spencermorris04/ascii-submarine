@@ -98,7 +98,7 @@ function fireOnce(
   const dur = typeof duration === "number" ? duration : Tone.Time(duration).toSeconds();
   const t = typeof time === "number" ? time : Tone.now();
   // Dispose well after the tail fades
-  setTimeout(() => { try { synth.dispose(); } catch (_) { /* ok */ } }, (t - Tone.now() + dur + 4) * 1000);
+  setTimeout(() => { try { synth.dispose(); } catch { /* ok */ } }, (t - Tone.now() + dur + 4) * 1000);
 }
 
 function fireNoise(
@@ -109,7 +109,7 @@ function fireNoise(
   synth.triggerAttackRelease(duration, time);
   const dur = typeof duration === "number" ? duration : Tone.Time(duration).toSeconds();
   const t = typeof time === "number" ? time : Tone.now();
-  setTimeout(() => { try { synth.dispose(); } catch (_) { /* ok */ } }, (t - Tone.now() + dur + 4) * 1000);
+  setTimeout(() => { try { synth.dispose(); } catch { /* ok */ } }, (t - Tone.now() + dur + 4) * 1000);
 }
 
 // Sonar ping: FM synth with glassy harmonics + delayed echo via effects bus
@@ -160,7 +160,7 @@ async function playCueLaunch() {
   }).connect(bus.lpf);
   sweep.triggerAttackRelease("F2", 0.7, now + 0.05);
   sweep.frequency.exponentialRampTo("Bb3", 0.6, now + 0.1);
-  setTimeout(() => { try { sweep.dispose(); } catch (_) { /* ok */ } }, 5000);
+  setTimeout(() => { try { sweep.dispose(); } catch { /* ok */ } }, 5000);
 }
 
 // Hull damage: metallic impact via MetalSynth + noise burst + FM creak
@@ -176,7 +176,7 @@ async function playCueDamage() {
   }).connect(bus.lpf);
   impact.frequency.value = 140;
   impact.triggerAttackRelease("8n", now);
-  setTimeout(() => { try { impact.dispose(); } catch (_) { /* ok */ } }, 5000);
+  setTimeout(() => { try { impact.dispose(); } catch { /* ok */ } }, 5000);
 
   // Hull noise burst
   const burst = new Tone.NoiseSynth({
@@ -304,7 +304,7 @@ async function playCueTerminal() {
   }).connect(bus.lpf);
   synth.frequency.value = 1800;
   synth.triggerAttackRelease("32n", Tone.now());
-  setTimeout(() => { try { synth.dispose(); } catch (_) { /* ok */ } }, 2000);
+  setTimeout(() => { try { synth.dispose(); } catch { /* ok */ } }, 2000);
 }
 
 // Explosion: deep underwater detonation — massive membrane + FM rumble + noise debris
@@ -411,7 +411,7 @@ async function playCueHullScrape() {
   }).connect(bus.lpf);
   grind.frequency.value = 200;
   grind.triggerAttackRelease(0.6, now);
-  setTimeout(() => { try { grind.dispose(); } catch (_) { /* ok */ } }, 4000);
+  setTimeout(() => { try { grind.dispose(); } catch { /* ok */ } }, 4000);
 
   // Scraping noise
   const scrape = new Tone.NoiseSynth({
@@ -498,7 +498,7 @@ async function playCueTorpedoIncoming() {
   }).connect(bus.lpf);
   whine.triggerAttackRelease("D5", 0.8, now);
   whine.frequency.exponentialRampTo("D3", 0.6, now + 0.1);
-  setTimeout(() => { try { whine.dispose(); } catch (_) { /* ok */ } }, 5000);
+  setTimeout(() => { try { whine.dispose(); } catch { /* ok */ } }, 5000);
 
   // Water displacement burst
   const whoosh = new Tone.NoiseSynth({
@@ -612,7 +612,7 @@ function stopShephardSystem(sys: ShephardSystem) {
     sys.intervalId = null;
   }
   for (const v of sys.voices) {
-    try { v.osc.stop(); } catch (_) { /* already stopped */ }
+    try { v.osc.stop(); } catch { /* already stopped */ }
   }
 }
 
@@ -949,7 +949,7 @@ function stopAmbientLayers(layers: AmbientLayers) {
     layers.eldritchSource,
   ];
   for (const n of nodes) {
-    try { n.stop(); } catch (_) { /* already stopped */ }
+    try { n.stop(); } catch { /* already stopped */ }
   }
 }
 

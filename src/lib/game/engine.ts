@@ -6,14 +6,12 @@ import type {
   ContactBehavior,
   ContactType,
   ConversationState,
-  CrewMember,
-  CrewRoster,
   DepthBand,
   DepthCharge,
   EnemySpec,
   EndingType,
+  IncomingTorpedo,
   EnemyAiState,
-  ExtractionHeat,
   GameAction,
   GameState,
   HudSnapshot,
@@ -25,11 +23,10 @@ import type {
   ObstacleSpec,
   StationId,
   TerminalEntry,
-  TorpedoType,
   UnlockRecord,
   ZoneTemplate,
 } from "./types";
-import { DEFAULT_LOADOUT_MODS, DEFAULT_BEHAVIOR_PROFILE } from "./types";
+import { DEFAULT_BEHAVIOR_PROFILE } from "./types";
 import {
   updateCrewTick,
   applyCrewDamage,
@@ -46,7 +43,7 @@ import {
   respondToCrewConversation,
   resolveDilemmaViaComms,
 } from "./crew-events";
-import { isPassable, moveWithCollision, findPassablePoint, terrainSDF, clampToTerrain, TERRAIN_LANDMARKS } from "./terrain";
+import { moveWithCollision, findPassablePoint, terrainSDF, TERRAIN_LANDMARKS } from "./terrain";
 import {
   generateShipAmbient,
   getAmbientFlag,
@@ -438,6 +435,7 @@ export function createInitialState(
     },
     contacts,
     depthCharges: [],
+    incomingTorpedoes: [],
     torpedoTrails: [],
     objective: {
       requiredSubs,
@@ -932,7 +930,26 @@ function updateSubmarineAI(state: GameState, sub: Contact, dist: number, sameDep
     // Reposition after firing — loses confidence
     sub.detectionConfidence = clamp(sub.detectionConfidence - 28, 0, 100);
     setCue(state, "torpedo-incoming");
-    damagePlayer(state, 10, `Torpedo impact from ${sub.label}. They found us.`, "destroyed");
+    // Create incoming torpedo projectile that travels toward the player
+    const travelDist = Math.hypot(state.player.x - sub.x, state.player.y - sub.y);
+    const duration = Math.max(3, Math.round(travelDist / 6)); // slightly faster than player torps
+    const torp: IncomingTorpedo = {
+      id: `itorp-${state.tick}-${sub.id}`,
+      startX: sub.x,
+      startY: sub.y,
+      targetX: state.player.x,
+      targetY: state.player.y,
+      x: sub.x,
+      y: sub.y,
+      depth: sub.depth,
+      createdTick: state.tick,
+      duration,
+      damage: 10,
+      sourceLabel: sub.label,
+      exploded: false,
+    };
+    state.incomingTorpedoes.push(torp);
+    pushEntry(state, "terminal", "alert", `Torpedo in the water! Incoming from ${sub.label}!`);
   }
 }
 
@@ -940,7 +957,6 @@ function updateDestroyerAI(state: GameState, destroyer: Contact, dist: number) {
   // Destroyers are surface vessels that detect via sonar and drop depth charges
   const noiseHigh = state.player.noise > 35;
   const pingNearby = state.recentPing > 0 && dist < 80;
-  const playerShallow = state.player.depth === "surface" || state.player.depth === "periscope";
   const acrossThermo = crossesThermocline(state.player.depth, destroyer.depth);
   const veryQuiet = state.player.noise < 15 && state.player.speed === "silent";
 
@@ -1199,6 +1215,40 @@ function resolveDepthCharges(state: GameState) {
   state.depthCharges = state.depthCharges.filter((dc) => !dc.exploded);
 }
 
+function resolveIncomingTorpedoes(state: GameState) {
+  for (const torp of state.incomingTorpedoes) {
+    if (torp.exploded) continue;
+
+    const elapsed = state.tick - torp.createdTick;
+    const progress = Math.min(1, elapsed / torp.duration);
+
+    // Interpolate position
+    torp.x = torp.startX + (torp.targetX - torp.startX) * progress;
+    torp.y = torp.startY + (torp.targetY - torp.startY) * progress;
+
+    if (progress >= 1) {
+      torp.exploded = true;
+      // Check distance to player at detonation (player may have moved)
+      const dist = Math.hypot(torp.x - state.player.x, torp.y - state.player.y);
+      const sameDepth = depthIndex(torp.depth) === depthIndex(state.player.depth);
+      if (dist < 12 && sameDepth) {
+        damagePlayer(state, torp.damage, `Torpedo impact from ${torp.sourceLabel}. They found us.`, "destroyed");
+      } else if (dist < 20 && sameDepth) {
+        damagePlayer(state, Math.floor(torp.damage * 0.4), `Torpedo detonation nearby from ${torp.sourceLabel}. Shockwave.`, "destroyed");
+        state.player.stress = clamp(state.player.stress + 10, 0, 100);
+      } else {
+        pushEntry(state, "terminal", "info", "Enemy torpedo missed. Detonation off our stern.");
+        state.player.stress = clamp(state.player.stress + 5, 0, 100);
+      }
+    }
+  }
+
+  // Clean up exploded torpedoes (keep for a few ticks for impact flash rendering)
+  state.incomingTorpedoes = state.incomingTorpedoes.filter(
+    (t) => !t.exploded || state.tick - t.createdTick <= t.duration + 3,
+  );
+}
+
 function updateBoatDetection(state: GameState, boat: Contact) {
   if (!boat.seenByPeriscope) return;
 
@@ -1267,7 +1317,7 @@ function updateMonsterStage(state: GameState, monster: Contact, dist: number) {
       state.sessionFlags.monsterApproaching = true;
       state.compromised = true;
       addLoreUnlock(state, "monster-note");
-      pushEntry(state, "terminal", "alert", "Unclassified contact closing fast. It has chosen us. Go quiet.");
+      pushEntry(state, "terminal", "alert", "Unclassified contact closing fast. It has chosen us. Make distance now — flank speed.");
       setCue(state, "monster");
     }
     if (newStage === "striking" && !state.sessionFlags.monsterStriking) {
@@ -1399,7 +1449,7 @@ function applyPing(state: GameState) {
 
     // Can detect at same depth or adjacent, but thermocline degrades reveal duration
     if (distance <= effectiveRange && depthDelta <= 1 && contact.type !== "boat") {
-      const baseTicks = contact.type === "monster" ? 4 : 10;
+      const baseTicks = contact.type === "monster" ? 4 : 15;
       // Thermocline cuts reveal time in half
       contact.revealedTicks = acrossThermo ? Math.ceil(baseTicks * 0.5) : baseTicks;
     }
@@ -1479,6 +1529,12 @@ function updateLock(state: GameState) {
     0,
     100,
   );
+
+  // Active tracking sustains sonar contact — locked target stays revealed
+  // as long as we maintain any lock progress (simulates continuous passive tracking)
+  if (state.lockProgress > 0 && target.revealedTicks < 3) {
+    target.revealedTicks = 3; // sustain minimum visibility while tracking
+  }
 
   // Emit specific advisories about lock degradation factors (rate-limited per factor)
   if (state.tick % 18 === 0 && state.lockProgress < 100 && state.lockProgress > 10) {
@@ -2203,6 +2259,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       checkProximityAlert(next);
       updateLock(next);
       resolveDepthCharges(next);
+      resolveIncomingTorpedoes(next);
       // Expire finished torpedo trails
       next.torpedoTrails = next.torpedoTrails.filter(
         (t) => next.tick - t.createdTick <= t.duration + 3,
@@ -2808,12 +2865,6 @@ export function renderDebugMap(state: GameState, cols = 72, rows = 36): string {
   const scaleY = (WORLD * 2) / rows;
 
   const grid: string[][] = Array.from({ length: rows }, () => Array(cols).fill(" "));
-
-  const setCell = (wx: number, wy: number, ch: string) => {
-    const sx = Math.round(cx + wx / scaleX);
-    const sy = Math.round(cy + wy / scaleY);
-    if (sx >= 0 && sx < cols && sy >= 0 && sy < rows) grid[sy][sx] = ch;
-  };
 
   // Terrain walls — only render edges, leave deep rock as empty
   for (let sy = 0; sy < rows; sy++) {

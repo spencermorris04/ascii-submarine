@@ -6,7 +6,7 @@ import { buyUpgrade, DEFAULT_LOADOUT } from "./loadout";
 import { getAvailableNextZones, getZoneTemplate, ZONE_GRAPH } from "./zones";
 import { createInitialState } from "../engine";
 import { defaultUnlockRecord } from "../storage";
-import type { CampaignState, GameState, Loadout } from "../types";
+import type { GameState, Loadout } from "../types";
 
 // ─── Zone graph tests ─────────────────────────────────────────────────────────
 
@@ -296,9 +296,7 @@ describe("corruptTerminalResponse", () => {
   it("may garble words at mid corruption", () => {
     // With deterministic rng that always triggers garbling
     const response = "Target bearing north";
-    let callCount = 0;
     const alwaysCorrupt = () => {
-      callCount++;
       return 0.01; // always below threshold
     };
     const result = corruptTerminalResponse(response, 50, alwaysCorrupt);

@@ -4,7 +4,6 @@ import type {
   CrewRole,
   CrewRoster,
   CrewTrait,
-  DepthBand,
   GameState,
   StationEfficiency,
   StationId,

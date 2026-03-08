@@ -12,17 +12,15 @@ import {
   missionStatus,
   renderDebugMap,
   renderProximity,
-  renderRadar,
   summarizeTarget,
 } from "@/lib/game/engine";
 import { RadarCanvas } from "./RadarCanvas";
 import { SonarCameraCanvas } from "./SonarCameraCanvas";
 import { loadUnlockRecord, saveUnlockRecord, loadEldritchMeta, incrementDeathCount, incrementSessionCount } from "@/lib/game/storage";
-import { getCorruptionTier, applyCorruptionToRadar, corruptTerminalResponse } from "@/lib/game/campaign/corruption";
+import { getCorruptionTier, corruptTerminalResponse } from "@/lib/game/campaign/corruption";
 import { getZoneTemplate } from "@/lib/game/campaign/zones";
 import {
   applyZalgoText,
-  applyCharacterBleed,
   generateNarratorLie,
   generateSelfAwareMessage,
   generateFourthWallLog,
@@ -39,8 +37,19 @@ import {
   generateStaticText,
   type GaugeLabel,
 } from "@/lib/game/eldritch";
-import { distanceTo } from "@/lib/game/engine";
 import type { CampaignAction, CampaignState, DepthBand, GameAction, GameState, TerminalEntry } from "@/lib/game/types";
+import {
+  alertAttr,
+  batteryAttr,
+  combatAttr,
+  depthChargeAttr,
+  getImpactFlash,
+  getProximityTypeLabel,
+  hullAttr,
+  monsterAttr,
+  stressAttr,
+} from "@/lib/game/submarine-ui";
+import { distanceTo } from "@/lib/game/engine";
 import { CrewPanel } from "./CrewPanel";
 
 const TICK_MS = 280;
@@ -51,75 +60,17 @@ const MIN_HEIGHT = 540;
 
 // ─── State-reactive data attribute helpers ─────────────────────────────────────
 
-function batteryAttr(battery: number): string {
-  if (battery < 20) return "critical";
-  if (battery < 45) return "low";
-  return "ok";
-}
 
-function hullAttr(hull: number): string {
-  if (hull < 15) return "terminal";
-  if (hull < 30) return "critical";
-  if (hull < 50) return "damaged";
-  return "ok";
-}
-
-function stressAttr(stress: number): string {
-  if (stress > 80) return "critical";
-  if (stress > 60) return "high";
-  return "ok";
-}
-
-function monsterAttr(state: GameState): string {
-  for (const c of state.contacts) {
-    if (c.type !== "monster" || !c.alive) continue;
-    if (c.monsterStage === "approaching" || c.monsterStage === "striking") return "close";
-    if (c.monsterStage === "stalking") return "near";
-  }
-  return "none";
-}
-
-function alertAttr(networkAlertLevel: number): string {
-  if (networkAlertLevel > 65) return "hot";
-  if (networkAlertLevel > 30) return "warm";
-  return "cold";
-}
 
 // Combat situation — are enemies actively engaging us?
-function combatAttr(state: GameState): string {
-  let hasAttacker = false;
-  let hasFiringSolution = false;
-  let hasTracker = false;
-  for (const c of state.contacts) {
-    if (!c.alive || c.type === "obstacle" || c.type === "decoy") continue;
-    if (c.aiState === "attack") hasAttacker = true;
-    else if (c.aiState === "firing-solution") hasFiringSolution = true;
-    else if (c.aiState === "track") hasTracker = true;
-  }
-  // Monster stages
-  for (const c of state.contacts) {
-    if (c.type === "monster" && c.alive) {
-      if (c.monsterStage === "striking") hasAttacker = true;
-      else if (c.monsterStage === "approaching") hasFiringSolution = true;
-    }
-  }
-  if (hasAttacker) return "engagement";
-  if (hasFiringSolution) return "locked";
-  if (hasTracker) return "tracked";
-  return "none";
-}
 
 // Depth charges actively falling?
-function depthChargeAttr(state: GameState): string {
-  if (state.depthCharges.length > 0) return "active";
-  return "none";
-}
 
 // ─── Environmental intensity ────────────────────────────────────────────────────
 // Composite 0–1 intensity derived from crush depth, proximity, and pursuit.
 // Drives global UI effects (vignette, shake, color shift) and audio modulation.
 
-function computeEnvironmentIntensity(state: GameState): EnvironmentIntensity {
+function computeEnvironmentIntensity(state: GameState) {
   // ── Crush depth pressure ──────────────────────────────────────────
   // Abyss = full crush pressure; deep gets a hint of pressure
   let crush = 0;
@@ -175,7 +126,7 @@ function computeEnvironmentIntensity(state: GameState): EnvironmentIntensity {
   const total = Math.min(1, crush * 0.35 + proximity * 0.35 + pursuit * 0.3);
 
   // ── Tier ──────────────────────────────────────────────────────────
-  let tier: EnvironmentIntensity["tier"] = "calm";
+  let tier: "calm" | "tense" | "danger" | "critical" = "calm";
   if (total >= 0.7) tier = "critical";
   else if (total >= 0.4) tier = "danger";
   else if (total >= 0.15) tier = "tense";
@@ -196,15 +147,7 @@ function ProximityAlarm({ proximity, nearestDist, nearestType }: { proximity: nu
 
   const range = nearestDist < 999 ? Math.round(nearestDist) : "—";
 
-  const typeLabel =
-    nearestType === "destroyer" ? "DEST" :
-    nearestType === "submarine" ? "SUB" :
-    nearestType === "monster" ? "UNK" :
-    nearestType === "echo-hunter" ? "ECHO" :
-    nearestType === "depth-worm" ? "WORM" :
-    nearestType === "the-choir" ? "CHOIR" :
-    nearestType === "mimic" ? "MIM" :
-    nearestType === "boat" ? "BOAT" : "CONT";
+  const typeLabel = getProximityTypeLabel(nearestType);
 
   return (
     <div className={`${styles.alarmLamp} ${alarmClass}`}>
@@ -222,12 +165,7 @@ function ProximityAlarm({ proximity, nearestDist, nearestType }: { proximity: nu
 // Full-screen flash when the sub takes damage — white into red, fast decay.
 
 function ImpactFlash({ lastCue, cueNonce }: { lastCue: GameState["lastCue"]; cueNonce: number }) {
-  const flash =
-    lastCue === "damage" ? "damage" :
-    lastCue === "torpedo-incoming" ? "torpedo" :
-    lastCue === "depth-charge" ? "depthcharge" :
-    lastCue === "explosion" ? "explosion" :
-    null;
+  const flash = getImpactFlash(lastCue, cueNonce);
 
   if (!flash || cueNonce <= 0) return null;
 
@@ -348,10 +286,15 @@ function deriveInputHint(state: GameState): string {
 
   if (phase === "complete" || phase === "failed") return "R to restart";
 
-  const monsterClose = contacts.some(
-    (c) => c.type === "monster" && c.alive && (c.monsterStage === "approaching" || c.monsterStage === "striking"),
+  const monsterStriking = contacts.some(
+    (c) => c.type === "monster" && c.alive && c.monsterStage === "striking",
   );
-  if (monsterClose) return "quiet  —  ask about monster";
+  if (monsterStriking) return "quiet  —  ask about monster";
+
+  const monsterApproaching = contacts.some(
+    (c) => c.type === "monster" && c.alive && c.monsterStage === "approaching",
+  );
+  if (monsterApproaching) return "flank  —  ask about monster";
 
   if (player.hull < 30) return "status  —  ask about hull";
   if (player.battery < 25) return "status  —  ask about battery";

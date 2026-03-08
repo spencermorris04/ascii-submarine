@@ -3,7 +3,6 @@ import type {
   CrewDilemmaEffect,
   CrewMember,
   GameState,
-  StationId,
 } from "./types";
 import { deriveCondition, computeStationEfficiency } from "./crew";
 
@@ -79,7 +78,8 @@ const EVENTS: EventTemplate[] = [
   // ── Corruption whispers ──
   {
     id: "corruption-whispers",
-    check: (state, _rng) => {
+    check: (state, rng) => {
+      void rng;
       const target = state.crewRoster.members.find(
         (m) =>
           m.alive &&
@@ -133,7 +133,8 @@ const EVENTS: EventTemplate[] = [
   // ── Panic at depth ──
   {
     id: "panic-at-depth",
-    check: (state, _rng) => {
+    check: (state, rng) => {
+      void rng;
       if (state.player.depth !== "abyss") return null;
       const panicked = state.crewRoster.members.find(
         (m) => m.alive && m.morale < 20 && m.trait !== "deep-diver" && m.trait !== "loner",
@@ -184,7 +185,8 @@ const EVENTS: EventTemplate[] = [
   // ── Heroic action ──
   {
     id: "heroic-action",
-    check: (state, _rng) => {
+    check: (state, rng) => {
+      void rng;
       if (state.player.hull >= 25) return null;
       const hero = state.crewRoster.members.find(
         (m) => m.alive && m.morale > 70 && m.injury === 0,
@@ -222,6 +224,7 @@ const EVENTS: EventTemplate[] = [
   {
     id: "crew-argument",
     check: (state, rng) => {
+      void rng;
       const lowMorale = state.crewRoster.members.filter(
         (m) => m.alive && m.morale < 40 && m.trait !== "loner",
       );
@@ -276,7 +279,8 @@ const EVENTS: EventTemplate[] = [
   // ── Critical injury — crew member may die ──
   {
     id: "critical-condition",
-    check: (state, _rng) => {
+    check: (state, rng) => {
+      void rng;
       const critical = state.crewRoster.members.find(
         (m) => m.alive && m.injury > 80 && m.station !== "sickbay",
       );
@@ -402,7 +406,7 @@ function applyEffect(state: GameState, effect: CrewDilemmaEffect): void {
 
 // ─── Branching crew conversations ────────────────────────────────────────────
 
-import type { CrewCommsEntry, CrewCommsOption } from "./types";
+import type { CrewCommsOption } from "./types";
 
 let commsIdCounter = 0;
 function commsId(): string {
@@ -418,11 +422,11 @@ export function startCrewConversation(state: GameState, crewId: string): void {
   const condition = deriveCondition(member);
 
   // Opening line depends on condition
-  const greeting = getGreeting(member, condition, state);
+  const greeting = getGreeting(member, condition);
   pushComms(state, "crew", greeting, member.name);
 
   // Generate context-sensitive options
-  const options = generateConversationOptions(member, condition, state);
+  const options = generateConversationOptions(member);
   if (options.length > 0) {
     // Attach options to the last comms entry
     const last = state.crewRoster.commsLog[state.crewRoster.commsLog.length - 1];
@@ -451,7 +455,7 @@ export function respondToCrewConversation(state: GameState, optionIndex: number)
     const crewId = state.crewRoster.activeConvoCrewId;
     const member = crewId ? state.crewRoster.members.find((m) => m.id === crewId) : null;
     if (member && member.alive) {
-      const followUp = getFollowUp(option.followUpId, member, state);
+      const followUp = getFollowUp(option.followUpId, member);
       if (followUp) {
         pushComms(state, "crew", followUp.text, member.name);
         if (followUp.options && followUp.options.length > 0) {
@@ -509,7 +513,7 @@ function pushComms(
 
 // ─── Greeting generation ─────────────────────────────────────────────────────
 
-function getGreeting(member: CrewMember, condition: string, state: GameState): string {
+function getGreeting(member: CrewMember, condition: string): string {
   if (condition === "exhausted") return "Captain... I'm running on fumes here. What do you need?";
   if (condition === "critical") return "I'm... still here, Captain. Barely.";
   if (condition === "shaken") return "Captain. I don't know how much more of this I can take.";
@@ -523,11 +527,7 @@ function getGreeting(member: CrewMember, condition: string, state: GameState): s
 
 // ─── Conversation options ────────────────────────────────────────────────────
 
-function generateConversationOptions(
-  member: CrewMember,
-  condition: string,
-  state: GameState,
-): CrewCommsOption[] {
+function generateConversationOptions(member: CrewMember): CrewCommsOption[] {
   const opts: CrewCommsOption[] = [];
 
   // Always available: check status
@@ -626,7 +626,6 @@ interface FollowUpResult {
 function getFollowUp(
   followUpId: string,
   member: CrewMember,
-  state: GameState,
 ): FollowUpResult | null {
   switch (followUpId) {
     case "status-reply": {
