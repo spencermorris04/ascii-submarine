@@ -1,0 +1,848 @@
+/* ─── Campaign Shell ────────────────────────────────────────────────────────── */
+
+.shell {
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at top, rgba(89, 255, 168, 0.1), transparent 36%),
+    radial-gradient(circle at bottom, rgba(0, 173, 132, 0.1), transparent 38%),
+    linear-gradient(180deg, #04110d 0%, #020806 60%, #010403 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.backgroundGlow {
+  position: absolute;
+  inset: -20%;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(92, 255, 192, 0.04) 0,
+      rgba(92, 255, 192, 0.04) 1px,
+      transparent 2px,
+      transparent 5px
+    ),
+    radial-gradient(circle at center, rgba(32, 211, 135, 0.14), transparent 45%);
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+/* ─── Shared panel ──────────────────────────────────────────────────────────── */
+
+.panel {
+  position: relative;
+  z-index: 1;
+  width: min(900px, 90vw);
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(133, 255, 196, 0.22);
+  background: rgba(2, 14, 10, 0.88);
+  box-shadow:
+    inset 0 0 0 1px rgba(172, 255, 212, 0.06),
+    0 0 60px rgba(39, 177, 124, 0.15);
+  backdrop-filter: blur(10px);
+  overflow: hidden;
+  animation: panelMaterialize 0.5s ease-out;
+}
+
+@keyframes panelMaterialize {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+    filter: blur(4px) brightness(1.5);
+    border-color: rgba(133, 255, 196, 0.6);
+    box-shadow:
+      inset 0 0 0 1px rgba(172, 255, 212, 0.2),
+      0 0 120px rgba(39, 177, 124, 0.4);
+  }
+  50% {
+    opacity: 1;
+    filter: blur(0) brightness(1.1);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    filter: blur(0) brightness(1);
+  }
+}
+
+.panelHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.14);
+  color: rgba(191, 255, 226, 0.78);
+  font-size: 0.72rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.panelHeaderRight {
+  color: rgba(191, 255, 226, 0.5);
+  font-size: 0.66rem;
+  letter-spacing: 0.12em;
+}
+
+.panelBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.2rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.panelFooter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 1rem;
+  border-top: 1px solid rgba(133, 255, 196, 0.14);
+  flex-shrink: 0;
+}
+
+/* ─── Title Screen ──────────────────────────────────────────────────────────── */
+
+.titleBlock {
+  text-align: center;
+  padding: 2rem 0;
+}
+
+.titleKicker {
+  color: rgba(174, 255, 223, 0.5);
+  font-size: 0.7rem;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  margin-bottom: 0.5rem;
+}
+
+.titleH1 {
+  font-size: clamp(1.4rem, 3vw, 2.2rem);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  margin: 0;
+  text-shadow:
+    0 0 10px rgba(140, 255, 183, 0.5),
+    0 0 30px rgba(140, 255, 183, 0.2);
+  animation: titleGlow 3s ease-in-out infinite;
+}
+
+@keyframes titleGlow {
+  0%, 100% {
+    text-shadow:
+      0 0 10px rgba(140, 255, 183, 0.5),
+      0 0 30px rgba(140, 255, 183, 0.2);
+  }
+  50% {
+    text-shadow:
+      0 0 15px rgba(140, 255, 183, 0.7),
+      0 0 45px rgba(140, 255, 183, 0.3),
+      0 0 80px rgba(140, 255, 183, 0.1);
+  }
+}
+
+.titleSub {
+  color: rgba(174, 255, 223, 0.45);
+  font-size: 0.76rem;
+  letter-spacing: 0.16em;
+  margin-top: 0.6rem;
+}
+
+.titleActions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 2rem;
+}
+
+/* ─── Buttons ────────────────────────────────────────────────────────────────── */
+
+.btn {
+  border: 1px solid rgba(145, 255, 204, 0.28);
+  background: rgba(8, 28, 21, 0.9);
+  color: inherit;
+  font: inherit;
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  padding: 0.55rem 1.5rem;
+  transition: background-color 120ms ease, border-color 120ms ease;
+  min-width: 140px;
+}
+
+.btn:hover {
+  background: rgba(33, 107, 80, 0.95);
+  border-color: rgba(174, 255, 223, 0.48);
+}
+
+.btnPrimary {
+  composes: btn;
+  background: rgba(33, 107, 80, 0.7);
+  border-color: rgba(140, 255, 183, 0.4);
+}
+
+.btnPrimary:hover {
+  background: rgba(45, 140, 100, 0.95);
+  border-color: rgba(174, 255, 223, 0.65);
+}
+
+.btnDisabled {
+  composes: btn;
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.btnDisabled:hover {
+  background: rgba(8, 28, 21, 0.9);
+  border-color: rgba(145, 255, 204, 0.28);
+}
+
+/* ─── Campaign Map ──────────────────────────────────────────────────────────── */
+
+.zoneList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.zoneCard {
+  display: grid;
+  grid-template-columns: 60px 1fr auto;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid rgba(133, 255, 196, 0.14);
+  background: rgba(2, 20, 14, 0.55);
+  cursor: pointer;
+  transition: border-color 100ms ease, background-color 100ms ease;
+}
+
+.zoneCard:hover {
+  border-color: rgba(133, 255, 196, 0.35);
+  background: rgba(5, 30, 20, 0.75);
+}
+
+.zoneCardSelected {
+  composes: zoneCard;
+  border-color: rgba(140, 255, 183, 0.5);
+  background: rgba(15, 50, 35, 0.75);
+  box-shadow: 0 0 12px rgba(39, 177, 124, 0.15);
+}
+
+.zoneCardCompleted {
+  composes: zoneCard;
+  cursor: default;
+  opacity: 0.5;
+}
+
+.zoneCardCompleted:hover {
+  border-color: rgba(133, 255, 196, 0.14);
+  background: rgba(2, 20, 14, 0.55);
+}
+
+.zoneCardLocked {
+  composes: zoneCard;
+  cursor: default;
+  opacity: 0.3;
+}
+
+.zoneCardLocked:hover {
+  border-color: rgba(133, 255, 196, 0.14);
+  background: rgba(2, 20, 14, 0.55);
+}
+
+.zoneTier {
+  color: rgba(140, 255, 183, 0.55);
+  font-size: 0.6rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  text-align: center;
+}
+
+.zoneName {
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+}
+
+.zoneDesc {
+  color: rgba(180, 255, 220, 0.5);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  margin-top: 0.15rem;
+}
+
+.zoneStatus {
+  color: rgba(140, 255, 183, 0.6);
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-align: right;
+}
+
+/* ─── Stats row ─────────────────────────────────────────────────────────────── */
+
+.statsRow {
+  display: flex;
+  gap: 1.5rem;
+  padding: 0.5rem 0;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.statLabel {
+  color: rgba(180, 255, 220, 0.4);
+  font-size: 0.58rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.statValue {
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+}
+
+.statDanger {
+  color: #ff9a9a;
+}
+
+/* ─── Loadout Screen ─────────────────────────────────────────────────────────── */
+
+.upgradeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0.5rem;
+}
+
+.upgradeCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid rgba(133, 255, 196, 0.14);
+  background: rgba(2, 20, 14, 0.55);
+  cursor: pointer;
+  transition: border-color 100ms ease, background-color 100ms ease;
+}
+
+.upgradeCard:hover {
+  border-color: rgba(133, 255, 196, 0.35);
+  background: rgba(5, 30, 20, 0.75);
+}
+
+.upgradeCardDisabled {
+  composes: upgradeCard;
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.upgradeCardDisabled:hover {
+  border-color: rgba(133, 255, 196, 0.14);
+  background: rgba(2, 20, 14, 0.55);
+}
+
+.upgradeCardOwned {
+  composes: upgradeCard;
+  border-color: rgba(140, 255, 183, 0.3);
+  cursor: default;
+  opacity: 0.6;
+}
+
+.upgradeCardOwned:hover {
+  border-color: rgba(140, 255, 183, 0.3);
+  background: rgba(2, 20, 14, 0.55);
+}
+
+.upgradeName {
+  font-size: 0.76rem;
+  letter-spacing: 0.08em;
+}
+
+.upgradeDesc {
+  color: rgba(180, 255, 220, 0.5);
+  font-size: 0.64rem;
+  letter-spacing: 0.04em;
+}
+
+.upgradeCost {
+  color: rgba(140, 255, 183, 0.7);
+  font-size: 0.64rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-top: 0.15rem;
+}
+
+/* ─── Debrief ────────────────────────────────────────────────────────────────── */
+
+.debriefGrid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.5rem;
+}
+
+.debriefItem {
+  padding: 0.55rem 0.65rem;
+  border: 1px solid rgba(145, 255, 204, 0.14);
+  background: rgba(2, 20, 14, 0.55);
+}
+
+.debriefItem span {
+  display: block;
+  color: rgba(180, 255, 220, 0.4);
+  font-size: 0.58rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  margin-bottom: 0.2rem;
+}
+
+.debriefItem strong {
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+}
+
+.salvageTotal {
+  text-align: center;
+  padding: 0.75rem;
+  border: 1px solid rgba(140, 255, 183, 0.3);
+  background: linear-gradient(90deg, rgba(28, 82, 60, 0.6), rgba(8, 31, 22, 0.6));
+  font-size: 0.9rem;
+  letter-spacing: 0.12em;
+}
+
+.salvageTotal span {
+  display: block;
+  color: rgba(180, 255, 220, 0.5);
+  font-size: 0.6rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  margin-bottom: 0.3rem;
+}
+
+/* ─── Briefing text ─────────────────────────────────────────────────────────── */
+
+.briefing {
+  padding: 0.75rem 1rem;
+  border: 1px solid rgba(133, 255, 196, 0.14);
+  background: rgba(2, 20, 14, 0.55);
+  font-size: 0.78rem;
+  line-height: 1.6;
+  color: rgba(199, 255, 226, 0.84);
+  letter-spacing: 0.04em;
+}
+
+/* ─── Tier separator ─────────────────────────────────────────────────────────── */
+
+.tierSeparator {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: rgba(140, 255, 183, 0.35);
+  font-size: 0.58rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  margin: 0.5rem 0 0.25rem;
+}
+
+.tierSeparator::before,
+.tierSeparator::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(133, 255, 196, 0.12);
+}
+
+/* ─── Game Over / Victory ────────────────────────────────────────────────────── */
+
+.endingBlock {
+  text-align: center;
+  padding: 1.5rem 0;
+}
+
+.endingTitle {
+  font-size: 1.1rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  margin-bottom: 0.5rem;
+}
+
+.endingTitleFail {
+  composes: endingTitle;
+  color: #ff4444;
+  text-shadow:
+    0 0 10px rgba(255, 68, 68, 0.6),
+    0 0 30px rgba(255, 68, 68, 0.2);
+  animation: endTitlePulseFail 2s ease-in-out infinite;
+}
+
+@keyframes endTitlePulseFail {
+  0%, 100% { text-shadow: 0 0 10px rgba(255, 68, 68, 0.6), 0 0 30px rgba(255, 68, 68, 0.2); }
+  50% { text-shadow: 0 0 20px rgba(255, 68, 68, 0.8), 0 0 50px rgba(255, 68, 68, 0.3); }
+}
+
+.endingTitleWin {
+  composes: endingTitle;
+  color: #8cffb7;
+  text-shadow:
+    0 0 10px rgba(140, 255, 183, 0.6),
+    0 0 30px rgba(140, 255, 183, 0.2);
+  animation: endTitlePulseWin 2s ease-in-out infinite;
+}
+
+@keyframes endTitlePulseWin {
+  0%, 100% { text-shadow: 0 0 10px rgba(140, 255, 183, 0.6), 0 0 30px rgba(140, 255, 183, 0.2); }
+  50% { text-shadow: 0 0 20px rgba(140, 255, 183, 0.8), 0 0 50px rgba(140, 255, 183, 0.3); }
+}
+
+.endingDesc {
+  color: rgba(180, 255, 220, 0.6);
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  line-height: 1.6;
+}
+
+/* ─── De-rez Page Load Overlay ──────────────────────────────────────────────── */
+
+.derezOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #010403;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: derezPowerOn 0.6s ease-out forwards;
+}
+
+.derezOverlay.derezReveal {
+  animation: derezDissolve 1.2s ease-in forwards;
+}
+
+@keyframes derezPowerOn {
+  0% {
+    background: #000;
+    filter: brightness(0);
+  }
+  30% {
+    filter: brightness(0.3);
+  }
+  60% {
+    filter: brightness(0.05);
+  }
+  70% {
+    filter: brightness(1.5);
+  }
+  100% {
+    filter: brightness(1);
+  }
+}
+
+@keyframes derezDissolve {
+  0% {
+    opacity: 1;
+    clip-path: inset(0);
+  }
+  30% {
+    opacity: 1;
+    clip-path: inset(0);
+  }
+  60% {
+    opacity: 0.8;
+    clip-path: polygon(
+      0 0, 100% 0, 100% 8%, 92% 8%, 92% 15%, 100% 15%, 100% 25%,
+      85% 25%, 85% 35%, 100% 35%, 100% 50%, 78% 50%, 78% 60%,
+      100% 60%, 100% 72%, 90% 72%, 90% 85%, 100% 85%, 100% 100%,
+      0 100%, 0 90%, 12% 90%, 12% 78%, 0 78%, 0 65%, 15% 65%,
+      15% 48%, 0 48%, 0 30%, 8% 30%, 8% 18%, 0 18%
+    );
+  }
+  85% {
+    opacity: 0.3;
+    clip-path: polygon(
+      0 0, 45% 0, 45% 5%, 30% 5%, 30% 12%, 55% 12%, 55% 20%,
+      10% 20%, 10% 35%, 70% 35%, 70% 45%, 25% 45%, 25% 55%,
+      80% 55%, 80% 65%, 15% 65%, 15% 78%, 60% 78%, 60% 88%,
+      5% 88%, 5% 100%, 0 100%
+    );
+  }
+  100% {
+    opacity: 0;
+    clip-path: inset(50% 50%);
+  }
+}
+
+.derezScanlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    180deg,
+    transparent 0,
+    transparent 2px,
+    rgba(140, 255, 183, 0.03) 2px,
+    rgba(140, 255, 183, 0.03) 4px
+  );
+  pointer-events: none;
+  animation: derezScanMove 0.1s linear infinite;
+}
+
+@keyframes derezScanMove {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(4px); }
+}
+
+.derezContent {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.5rem;
+  animation: derezContentFade 0.8s ease-out 0.2s both;
+}
+
+@keyframes derezContentFade {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+    filter: blur(10px);
+  }
+  40% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+
+.derezLogo {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.derezLogoGlyph {
+  font-size: 2.5rem;
+  color: #8cffb7;
+  text-shadow:
+    0 0 20px rgba(140, 255, 183, 0.8),
+    0 0 40px rgba(140, 255, 183, 0.4),
+    0 0 80px rgba(140, 255, 183, 0.2);
+  animation: derezGlyphPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes derezGlyphPulse {
+  0%, 100% { text-shadow: 0 0 20px rgba(140, 255, 183, 0.8), 0 0 40px rgba(140, 255, 183, 0.4); }
+  50% { text-shadow: 0 0 30px rgba(140, 255, 183, 1), 0 0 60px rgba(140, 255, 183, 0.6), 0 0 100px rgba(140, 255, 183, 0.3); }
+}
+
+.derezLogoText {
+  font-family: var(--font-display), sans-serif;
+  font-size: 1.6rem;
+  letter-spacing: 0.4em;
+  text-transform: uppercase;
+  color: #8cffb7;
+  text-shadow: 0 0 12px rgba(140, 255, 183, 0.6);
+}
+
+.derezLogoSub {
+  font-size: 0.6rem;
+  letter-spacing: 0.35em;
+  text-transform: uppercase;
+  color: rgba(140, 255, 183, 0.4);
+}
+
+.derezBar {
+  width: 200px;
+  height: 2px;
+  background: rgba(140, 255, 183, 0.15);
+  overflow: hidden;
+  border-radius: 1px;
+}
+
+.derezBarFill {
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, #8cffb7, rgba(140, 255, 183, 0.4));
+  box-shadow: 0 0 8px rgba(140, 255, 183, 0.6);
+  animation: derezBarGrow 1.4s ease-in-out forwards;
+}
+
+@keyframes derezBarGrow {
+  0% { width: 0; }
+  100% { width: 100%; }
+}
+
+.derezStatus {
+  font-size: 0.6rem;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: rgba(140, 255, 183, 0.5);
+  animation: derezStatusBlink 0.6s step-end infinite;
+}
+
+@keyframes derezStatusBlink {
+  0%, 50% { opacity: 1; }
+  51%, 100% { opacity: 0.3; }
+}
+
+.derezNoise {
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+/* ─── Boot Sequence Overlay ────────────────────────────────────────────────── */
+
+.bootOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  background: rgba(1, 4, 3, 0.97);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: bootFadeIn 0.3s ease-out;
+}
+
+.bootOverlay.bootFadeout {
+  animation: bootFadeOutAnim 0.6s ease-in forwards;
+}
+
+@keyframes bootFadeIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes bootFadeOutAnim {
+  0% { opacity: 1; }
+  60% { opacity: 1; filter: brightness(1.8); }
+  100% { opacity: 0; filter: brightness(1); }
+}
+
+.bootScanlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    180deg,
+    transparent 0,
+    transparent 3px,
+    rgba(140, 255, 183, 0.02) 3px,
+    rgba(140, 255, 183, 0.02) 6px
+  );
+  pointer-events: none;
+}
+
+.bootTerminal {
+  position: relative;
+  z-index: 1;
+  width: min(600px, 85vw);
+  padding: 2rem;
+  border: 1px solid rgba(133, 255, 196, 0.15);
+  background: rgba(2, 14, 10, 0.7);
+  box-shadow:
+    inset 0 0 60px rgba(39, 177, 124, 0.05),
+    0 0 80px rgba(39, 177, 124, 0.1);
+  font-size: 0.72rem;
+  line-height: 1.8;
+  color: #8cffb7;
+  text-shadow: 0 0 4px rgba(140, 255, 183, 0.5);
+}
+
+.bootLine {
+  white-space: pre;
+  letter-spacing: 0.06em;
+  opacity: 0.7;
+}
+
+.bootLineNew {
+  opacity: 1;
+  animation: bootLineFlash 0.3s ease-out;
+}
+
+@keyframes bootLineFlash {
+  0% {
+    opacity: 0;
+    text-shadow: 0 0 20px rgba(140, 255, 183, 1);
+    transform: translateX(-4px);
+  }
+  50% {
+    opacity: 1;
+    text-shadow: 0 0 12px rgba(140, 255, 183, 0.8);
+  }
+  100% {
+    text-shadow: 0 0 4px rgba(140, 255, 183, 0.5);
+    transform: translateX(0);
+  }
+}
+
+.bootCursor {
+  display: inline-block;
+  animation: bootCursorBlink 0.5s step-end infinite;
+  color: #8cffb7;
+  text-shadow: 0 0 6px rgba(140, 255, 183, 0.8);
+}
+
+@keyframes bootCursorBlink {
+  0%, 50% { opacity: 1; }
+  51%, 100% { opacity: 0; }
+}
+
+/* ─── Corruption bar ─────────────────────────────────────────────────────────── */
+
+.corruptionBar {
+  width: 100%;
+  height: 4px;
+  background: rgba(133, 255, 196, 0.1);
+  position: relative;
+  overflow: hidden;
+}
+
+.corruptionFill {
+  height: 100%;
+  background: linear-gradient(90deg, rgba(140, 255, 183, 0.6), rgba(255, 120, 120, 0.8));
+  transition: width 300ms ease;
+}
+
+/* ─── Codex ─────────────────────────────────────────────────────────────────── */
+
+.codexEntry {
+  border-bottom: 1px solid rgba(133, 255, 196, 0.1);
+  padding: 12px 0;
+}
+
+.codexEntry:last-child {
+  border-bottom: none;
+}
+
+.codexTitle {
+  font-size: 0.85rem;
+  color: rgba(133, 255, 196, 0.9);
+  margin-bottom: 6px;
+  letter-spacing: 0.04em;
+}
+
+.codexText {
+  font-size: 0.78rem;
+  color: rgba(133, 255, 196, 0.55);
+  line-height: 1.5;
+}

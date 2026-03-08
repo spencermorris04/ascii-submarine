@@ -124,11 +124,236 @@
   text-transform: uppercase;
 }
 
+/* ─── Proximity alarm lamp ───────────────────────────────────────────────── */
+/* Submarine-style alarm light — sits in the top bar, no layout shift */
+
+.alarmLamp {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+
+.alarmBulb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 200, 100, 0.4);
+  background: rgba(80, 60, 20, 0.8);
+}
+
+.alarmRange {
+  font-size: 0.52rem;
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 200, 100, 0.7);
+  min-width: 1.4rem;
+  text-align: right;
+}
+
+/* Caution — amber glow, slow pulse */
+.alarmCaution .alarmBulb {
+  background: rgba(200, 160, 40, 0.9);
+  border-color: rgba(255, 200, 80, 0.6);
+  box-shadow: 0 0 6px rgba(255, 180, 50, 0.4);
+  animation: alarmPulseCaution 2.5s ease-in-out infinite;
+}
+.alarmCaution .alarmRange {
+  color: rgba(255, 210, 100, 0.85);
+}
+
+/* Warning — orange, moderate pulse */
+.alarmWarning .alarmBulb {
+  background: rgba(220, 120, 30, 0.95);
+  border-color: rgba(255, 150, 50, 0.7);
+  box-shadow: 0 0 10px rgba(255, 130, 30, 0.5), 0 0 20px rgba(255, 100, 20, 0.2);
+  animation: alarmPulseWarning 1.2s ease-in-out infinite;
+}
+.alarmWarning .alarmRange {
+  color: rgba(255, 180, 80, 0.95);
+}
+
+/* Critical — red strobe */
+.alarmCritical .alarmBulb {
+  background: rgba(255, 50, 30, 1);
+  border-color: rgba(255, 80, 50, 0.8);
+  box-shadow: 0 0 14px rgba(255, 40, 20, 0.7), 0 0 30px rgba(255, 30, 10, 0.3);
+  animation: alarmStrobeCritical 0.4s step-start infinite;
+}
+.alarmCritical .alarmRange {
+  color: rgba(255, 120, 100, 1);
+  animation: alarmRangeBlink 0.4s step-start infinite;
+}
+
+@keyframes alarmPulseCaution {
+  0%, 100% { opacity: 0.7; box-shadow: 0 0 6px rgba(255, 180, 50, 0.3); }
+  50% { opacity: 1; box-shadow: 0 0 10px rgba(255, 180, 50, 0.5); }
+}
+
+@keyframes alarmPulseWarning {
+  0%, 100% { opacity: 0.8; box-shadow: 0 0 8px rgba(255, 130, 30, 0.4); }
+  50% { opacity: 1; box-shadow: 0 0 16px rgba(255, 130, 30, 0.6), 0 0 30px rgba(255, 100, 20, 0.25); }
+}
+
+@keyframes alarmStrobeCritical {
+  0%, 49% {
+    opacity: 1;
+    box-shadow: 0 0 14px rgba(255, 40, 20, 0.7), 0 0 30px rgba(255, 30, 10, 0.3);
+  }
+  50%, 100% {
+    opacity: 0.3;
+    box-shadow: 0 0 4px rgba(255, 40, 20, 0.2);
+  }
+}
+
+@keyframes alarmRangeBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.3; }
+}
+
+/* ─── RWR threat gauge ───────────────────────────────────────────────────── */
+/* Radar Warning Receiver — fighter-jet style tracking/lock indicator */
+
+.threatGauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  padding: 0.35rem 0.4rem 0.4rem;
+  border-right: 1px solid rgba(133, 255, 196, 0.1);
+  position: relative;
+  min-width: 3.2rem;
+}
+
+.threatGauge::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 1px solid rgba(133, 255, 196, 0.06);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.threatLabel {
+  color: rgba(180, 255, 220, 0.38);
+  font-size: 0.5rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  text-align: center;
+  width: 100%;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.06);
+  padding-bottom: 0.2rem;
+}
+
+.threatChevrons {
+  display: flex;
+  gap: 2px;
+  margin: 0.15rem 0 0.1rem;
+}
+
+.threatChevron {
+  width: 5px;
+  height: 10px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  background: rgba(133, 255, 196, 0.12);
+  transition: background 0.3s ease, box-shadow 0.3s ease;
+}
+
+.threatChevronActive {
+  background: rgba(133, 255, 196, 0.5);
+}
+
+.threatStatus {
+  display: flex;
+  align-items: baseline;
+  gap: 0.15rem;
+}
+
+.threatStatusLabel {
+  font-size: 0.62rem;
+  font-weight: bold;
+  letter-spacing: 0.12em;
+  color: rgba(140, 255, 183, 0.5);
+  line-height: 1;
+}
+
+.threatCount {
+  font-size: 0.48rem;
+  color: rgba(140, 255, 183, 0.4);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clear — dim, no activity */
+.threatClear .threatStatusLabel { color: rgba(140, 255, 183, 0.35); }
+
+/* Searched — amber tint */
+.threatSearched .threatChevronActive { background: rgba(255, 200, 100, 0.7); }
+.threatSearched .threatStatusLabel { color: rgba(255, 210, 120, 0.8); }
+.threatSearched .threatLabel { color: rgba(255, 200, 100, 0.5); }
+
+/* Tracked — orange, pulsing */
+.threatTracked .threatChevronActive {
+  background: rgba(255, 150, 50, 0.85);
+  animation: threatChevronPulse 1.5s ease-in-out infinite;
+}
+.threatTracked .threatStatusLabel {
+  color: rgba(255, 170, 70, 0.95);
+  animation: threatLabelPulse 1.5s ease-in-out infinite;
+}
+.threatTracked .threatLabel { color: rgba(255, 150, 50, 0.6); }
+
+/* Locked — red, faster pulse */
+.threatLocked .threatChevronActive {
+  background: rgba(255, 80, 50, 0.9);
+  animation: threatChevronPulse 0.8s ease-in-out infinite;
+}
+.threatLocked .threatStatusLabel {
+  color: rgba(255, 100, 70, 1);
+  animation: threatLabelPulse 0.8s ease-in-out infinite;
+}
+.threatLocked .threatLabel { color: rgba(255, 80, 50, 0.65); }
+.threatLocked .threatGauge { border-color: rgba(255, 80, 50, 0.2); }
+
+/* Engagement — red strobe, all chevrons lit */
+.threatEngagement .threatChevronActive {
+  background: rgba(255, 50, 30, 1);
+  animation: threatChevronStrobe 0.35s step-start infinite;
+}
+.threatEngagement .threatStatusLabel {
+  color: rgba(255, 70, 50, 1);
+  text-shadow: 0 0 6px rgba(255, 40, 20, 0.5);
+  animation: threatLabelStrobe 0.35s step-start infinite;
+}
+.threatEngagement .threatLabel {
+  color: rgba(255, 50, 30, 0.8);
+  animation: threatLabelStrobe 0.35s step-start infinite;
+}
+
+@keyframes threatChevronPulse {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+@keyframes threatLabelPulse {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+@keyframes threatChevronStrobe {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.25; }
+}
+
+@keyframes threatLabelStrobe {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.3; }
+}
+
 /* ─── Main grid ───────────────────────────────────────────────────────────── */
 
 .mainGrid {
   display: grid;
-  grid-template-columns: 62px minmax(0, 2.8fr) minmax(0, 1.9fr) minmax(220px, 1.1fr);
+  grid-template-columns: 62px minmax(0, 2.8fr) minmax(0, 2.2fr);
   gap: 0.4rem;
   min-height: 0;
   overflow: hidden;
@@ -137,8 +362,7 @@
 /* ─── Shared panel chrome ─────────────────────────────────────────────────── */
 
 .sensorPanel,
-.terminalPanel,
-.rightPanel {
+.opsPanel {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -149,6 +373,10 @@
     inset 0 0 0 1px rgba(172, 255, 212, 0.06),
     0 0 40px rgba(39, 177, 124, 0.12);
   backdrop-filter: blur(10px);
+}
+
+.opsPanel {
+  position: relative;
 }
 
 .panelHeader {
@@ -271,6 +499,203 @@
   color: rgba(140, 255, 183, 0.72);
 }
 
+/* ─── Gauge cluster ────────────────────────────────────────────────────────── */
+
+.gaugeCluster {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.14);
+  background: rgba(2, 12, 8, 0.85);
+  flex-shrink: 0;
+}
+
+.gauge {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.35rem 0.5rem 0.4rem;
+  border-right: 1px solid rgba(133, 255, 196, 0.1);
+  position: relative;
+}
+
+.gauge:last-child {
+  border-right: none;
+}
+
+.gauge::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 1px solid rgba(133, 255, 196, 0.06);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.gaugeLabel {
+  color: rgba(180, 255, 220, 0.38);
+  font-size: 0.5rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  text-align: center;
+  width: 100%;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.06);
+  padding-bottom: 0.2rem;
+}
+
+/* ─── Speed gauge ──────────────────────────────────────────────────────────── */
+
+.gaugeReadout {
+  color: #8cffb7;
+  font-size: 0.82rem;
+  letter-spacing: 0.12em;
+  text-shadow: 0 0 6px rgba(114, 255, 176, 0.6);
+  font-weight: bold;
+  line-height: 1;
+}
+
+.speedBar {
+  display: flex;
+  gap: 0.2rem;
+  margin-top: 0.1rem;
+}
+
+.speedNotch {
+  display: block;
+  padding: 0.1rem 0.25rem;
+  font-size: 0.42rem;
+  letter-spacing: 0.1em;
+  border: 1px solid rgba(133, 255, 196, 0.12);
+  color: rgba(133, 255, 196, 0.2);
+  background: rgba(4, 18, 12, 0.6);
+  line-height: 1;
+}
+
+.speedNotchActive {
+  border-color: rgba(133, 255, 196, 0.35);
+  color: rgba(140, 255, 183, 0.85);
+  background: rgba(20, 60, 42, 0.7);
+  box-shadow: 0 0 4px rgba(114, 255, 176, 0.2);
+}
+
+.speedNotchFlank {
+  border-color: rgba(255, 200, 120, 0.45);
+  color: rgba(255, 220, 160, 0.9);
+  background: rgba(60, 40, 10, 0.7);
+  box-shadow: 0 0 5px rgba(255, 180, 80, 0.2);
+}
+
+/* ─── Coordinate gauge ─────────────────────────────────────────────────────── */
+
+.coordReadout {
+  display: flex;
+  gap: 0.65rem;
+  margin-top: 0.05rem;
+}
+
+.coordAxis {
+  display: flex;
+  align-items: baseline;
+  gap: 0.2rem;
+}
+
+.coordKey {
+  color: rgba(180, 255, 220, 0.35);
+  font-size: 0.48rem;
+  letter-spacing: 0.1em;
+}
+
+.coordVal {
+  color: #8cffb7;
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+  text-shadow: 0 0 5px rgba(114, 255, 176, 0.5);
+  font-variant-numeric: tabular-nums;
+  font-weight: bold;
+  line-height: 1;
+}
+
+/* ─── Heading / compass gauge ──────────────────────────────────────────────── */
+
+.headingReadout {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.compassRing {
+  position: relative;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid rgba(133, 255, 196, 0.22);
+  border-radius: 50%;
+  background: rgba(4, 18, 12, 0.7);
+  box-shadow:
+    inset 0 0 6px rgba(39, 177, 124, 0.12),
+    0 0 4px rgba(39, 177, 124, 0.08);
+  flex-shrink: 0;
+}
+
+.compassTicks {
+  position: absolute;
+  inset: 0;
+}
+
+.compassMark {
+  position: absolute;
+  font-size: 0.38rem;
+  letter-spacing: 0;
+  color: rgba(180, 255, 220, 0.5);
+  line-height: 1;
+  text-align: center;
+  width: 0.5rem;
+}
+
+.compassMark:nth-child(1) { top: 1px; left: 50%; transform: translateX(-50%); color: rgba(255, 160, 120, 0.75); }
+.compassMark:nth-child(2) { right: 1px; top: 50%; transform: translateY(-50%); }
+.compassMark:nth-child(3) { bottom: 1px; left: 50%; transform: translateX(-50%); }
+.compassMark:nth-child(4) { left: 1px; top: 50%; transform: translateY(-50%); }
+
+.compassNeedle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 0.7rem;
+  margin-left: -1px;
+  margin-top: -0.6rem;
+  transform-origin: 50% calc(100% - 0.1rem);
+  background: linear-gradient(180deg, #ff7755 0%, #ff7755 50%, rgba(133, 255, 196, 0.3) 50%);
+  border-radius: 1px;
+  box-shadow: 0 0 4px rgba(255, 119, 85, 0.5);
+}
+
+.headingDigital {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.05rem;
+}
+
+.headingDeg {
+  color: #8cffb7;
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+  text-shadow: 0 0 5px rgba(114, 255, 176, 0.5);
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.headingCard {
+  color: rgba(180, 255, 220, 0.5);
+  font-size: 0.52rem;
+  letter-spacing: 0.18em;
+  line-height: 1;
+}
+
 /* ─── Sensor panel ─────────────────────────────────────────────────────────── */
 
 .sensorDisplay {
@@ -305,8 +730,35 @@
   pointer-events: none;
 }
 
-.periscope {
-  color: #a7ffd1;
+/* ─── Sonar camera inset (picture-in-picture) ─────────────────────────────── */
+
+.sonarInset {
+  position: absolute;
+  bottom: 0.5rem;
+  right: 0.5rem;
+  width: 55%;
+  aspect-ratio: 4 / 3;
+  min-width: 220px;
+  max-width: 440px;
+  border: 1px solid rgba(133, 255, 196, 0.35);
+  background: #020806;
+  box-shadow:
+    0 0 12px rgba(39, 177, 124, 0.2),
+    inset 0 0 0 1px rgba(172, 255, 212, 0.08);
+  overflow: hidden;
+  z-index: 5;
+}
+
+.sonarInsetLabel {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-size: 0.46rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(140, 255, 183, 0.45);
+  pointer-events: none;
+  z-index: 6;
 }
 
 .sensorFooter {
@@ -427,57 +879,63 @@
   color: rgba(191, 255, 226, 0.28);
 }
 
-/* ─── Right panel ─────────────────────────────────────────────────────────── */
+/* ─── Vitals strip — compact horizontal row ───────────────────────────────── */
 
-.tabs {
-  display: flex;
+.vitalsStrip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0;
   border-bottom: 1px solid rgba(133, 255, 196, 0.14);
+  background: rgba(2, 12, 8, 0.85);
   flex-shrink: 0;
 }
 
-.tabBtn {
-  flex: 1;
-  padding: 0.45rem 0.25rem;
-  border: 0;
-  border-bottom: 2px solid transparent;
+.vitalsStrip .statusBlock {
+  padding: 0.3rem 0.4rem;
+  border: none;
+  border-right: 1px solid rgba(133, 255, 196, 0.1);
   background: transparent;
-  color: rgba(180, 255, 220, 0.42);
-  font: inherit;
-  font-size: 0.62rem;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  cursor: pointer;
-  transition: color 100ms ease, border-color 100ms ease;
+  text-align: center;
 }
 
-.tabBtn:hover {
-  color: rgba(180, 255, 220, 0.7);
+.vitalsStrip .statusBlock:last-child {
+  border-right: none;
 }
 
-.tabBtnActive {
-  color: #8cffb7;
-  border-bottom-color: #8cffb7;
+.vitalsStrip .statusBlock span {
+  font-size: 0.46rem;
+  letter-spacing: 0.14em;
 }
 
-.tabContent {
-  flex: 1;
-  overflow: auto;
-  min-height: 0;
+.vitalsStrip .statusBlock strong {
+  font-size: 0.76rem;
 }
 
-/* ─── Proximity tab ────────────────────────────────────────────────────────── */
+/* ─── Intel row — proximity + mission side by side ─────────────────────────── */
+
+.intelRow {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.14);
+  flex-shrink: 0;
+  max-height: 120px;
+  overflow: hidden;
+}
 
 .proximityDisplay {
   position: relative;
   margin: 0;
-  padding: 0.65rem 0.75rem;
+  padding: 0.4rem 0.5rem;
   color: #8cffb7;
-  font-size: clamp(0.58rem, 0.75vw, 0.8rem);
+  font-size: clamp(0.5rem, 0.65vw, 0.72rem);
   line-height: 1;
   text-shadow:
     0 0 5px rgba(114, 255, 176, 0.82),
     0 0 16px rgba(44, 181, 117, 0.32);
   white-space: pre;
+  border-right: 1px solid rgba(133, 255, 196, 0.14);
+  overflow: hidden;
 }
 
 .proximityDisplay::before {
@@ -495,7 +953,113 @@
   pointer-events: none;
 }
 
-/* ─── Vitals tab ───────────────────────────────────────────────────────────── */
+.missionInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.4rem 0.5rem;
+  overflow: hidden;
+}
+
+.missionLine {
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  color: rgba(197, 255, 225, 0.8);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.missionLine span {
+  display: inline;
+  color: rgba(180, 255, 220, 0.42);
+  font-size: 0.56rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  margin-right: 0.4rem;
+}
+
+/* ─── Controls row — input + quick action buttons ─────────────────────────── */
+
+.controlsRow {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  border-top: 1px solid rgba(133, 255, 196, 0.14);
+  flex-shrink: 0;
+}
+
+.controlsRow .terminalForm {
+  flex: 1;
+  border-top: none;
+}
+
+/* ─── Keys toggle button ──────────────────────────────────────────────────── */
+
+.keysToggle {
+  width: 1.6rem;
+  height: 1.6rem;
+  border: 1px solid rgba(145, 255, 204, 0.28);
+  background: rgba(8, 28, 21, 0.9);
+  color: rgba(180, 255, 220, 0.6);
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: bold;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.keysToggle:hover {
+  background: rgba(33, 107, 80, 0.95);
+  border-color: rgba(174, 255, 223, 0.48);
+}
+
+/* ─── Keys overlay ────────────────────────────────────────────────────────── */
+
+.keysOverlay {
+  position: absolute;
+  top: 2.2rem;
+  right: 0.5rem;
+  z-index: 50;
+  background: rgba(2, 14, 10, 0.96);
+  border: 1px solid rgba(133, 255, 196, 0.3);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(8px);
+  min-width: 220px;
+}
+
+.keysOverlayHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.14);
+  color: rgba(191, 255, 226, 0.78);
+  font-size: 0.6rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.keysOverlayHeader button {
+  border: 1px solid rgba(145, 255, 204, 0.28);
+  background: rgba(8, 28, 21, 0.9);
+  color: inherit;
+  font: inherit;
+  font-size: 0.58rem;
+  cursor: pointer;
+  padding: 0.2rem 0.5rem;
+}
+
+.keysOverlayHeader button:hover {
+  background: rgba(33, 107, 80, 0.95);
+}
+
+/* ─── Vitals grid (legacy, kept for statusBlock) ──────────────────────────── */
 
 .statusGrid {
   display: grid;
@@ -612,11 +1176,9 @@
 /* ─── Quick controls (right panel footer) ─────────────────────────────────── */
 
 .quickControls {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.35rem;
-  padding: 0.45rem;
-  border-top: 1px solid rgba(133, 255, 196, 0.14);
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.35rem;
   flex-shrink: 0;
 }
 
@@ -695,6 +1257,16 @@
   line-height: 1.25;
   white-space: pre;
   margin: 0;
+}
+
+/* ─── Inline debug map (in sensor panel) ──────────────────────────────────── */
+
+.debugMapInline {
+  color: rgba(92, 255, 192, 0.9);
+  text-shadow:
+    0 0 4px rgba(92, 255, 192, 0.6),
+    0 0 12px rgba(39, 177, 124, 0.25);
+  line-height: 1.15;
 }
 
 /* ─── Too-small breakpoint ────────────────────────────────────────────────── */
@@ -797,8 +1369,7 @@
 /* ─── State-reactive: enemy network alert ─────────────────────────────────── */
 
 .cockpit[data-alert="warm"] .sensorPanel,
-.cockpit[data-alert="warm"] .terminalPanel,
-.cockpit[data-alert="warm"] .rightPanel {
+.cockpit[data-alert="warm"] .opsPanel {
   border-color: rgba(255, 200, 133, 0.26);
   box-shadow:
     inset 0 0 0 1px rgba(255, 175, 75, 0.06),
@@ -806,8 +1377,7 @@
 }
 
 .cockpit[data-alert="hot"] .sensorPanel,
-.cockpit[data-alert="hot"] .terminalPanel,
-.cockpit[data-alert="hot"] .rightPanel {
+.cockpit[data-alert="hot"] .opsPanel {
   border-color: rgba(255, 150, 120, 0.34);
   box-shadow:
     inset 0 0 0 1px rgba(255, 95, 75, 0.08),
@@ -842,6 +1412,729 @@
   65% { filter: none; }
 }
 
+/* ─── Corruption visual effects ────────────────────────────────────────────── */
+
+.cockpit[data-corruption="low"] .sensorDisplay {
+  animation: corruptionLow 8s ease-in-out infinite;
+}
+
+@keyframes corruptionLow {
+  0%, 96%, 100% { opacity: 1; }
+  97% { opacity: 0.85; }
+  98% { opacity: 1; }
+}
+
+.cockpit[data-corruption="mid"] .sensorDisplay {
+  animation: corruptionMid 3s ease-in-out infinite;
+}
+
+.cockpit[data-corruption="mid"] .sensorPanel {
+  filter: hue-rotate(5deg);
+}
+
+@keyframes corruptionMid {
+  0%, 85%, 100% { transform: none; }
+  86% { transform: translateX(1px); }
+  87% { transform: none; }
+  93% { transform: translateY(-1px); }
+  94% { transform: none; }
+}
+
+.cockpit[data-corruption="high"] .sensorDisplay {
+  animation: corruptionHigh 1.5s ease-in-out infinite;
+}
+
+.cockpit[data-corruption="high"] .sensorPanel {
+  filter: hue-rotate(15deg) saturate(1.2);
+}
+
+.cockpit[data-corruption="high"] .opsPanel {
+  filter: hue-rotate(-8deg);
+}
+
+@keyframes corruptionHigh {
+  0%, 100% { transform: none; filter: none; }
+  15% { transform: skewX(0.3deg) translateX(2px); }
+  16% { transform: none; }
+  45% { filter: brightness(1.3) contrast(0.7); }
+  47% { filter: none; }
+  78% { transform: translateY(1px); }
+  80% { transform: none; }
+}
+
+.cockpit[data-corruption="critical"] {
+  animation: corruptionCritical 0.8s ease-in-out infinite;
+}
+
+.cockpit[data-corruption="critical"] .sensorDisplay {
+  animation: corruptionCriticalSensor 0.5s ease-in-out infinite;
+}
+
+.cockpit[data-corruption="critical"] .sensorPanel,
+.cockpit[data-corruption="critical"] .opsPanel {
+  filter: hue-rotate(25deg) saturate(1.4);
+}
+
+@keyframes corruptionCritical {
+  0%, 100% { border-color: rgba(133, 255, 196, 0.14); }
+  30% { border-color: rgba(255, 100, 100, 0.3); }
+  60% { border-color: rgba(133, 255, 196, 0.14); }
+  85% { border-color: rgba(200, 150, 255, 0.2); }
+}
+
+@keyframes corruptionCriticalSensor {
+  0%, 100% { transform: none; filter: none; }
+  10% { filter: invert(0.05); }
+  12% { filter: none; }
+  40% { transform: skewX(0.5deg) translateX(-2px); }
+  42% { transform: none; }
+  75% { filter: brightness(0.7); }
+  77% { filter: none; }
+  90% { transform: translateY(-2px); }
+  92% { transform: none; }
+}
+
+/* ─── Environmental intensity: vignette overlay ──────────────────────────── */
+/* Pseudo-element vignette on pageShell — intensity drives opacity & color */
+
+.cockpit::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.2s ease, box-shadow 1.2s ease;
+}
+
+.cockpit[data-intensity="tense"]::before {
+  opacity: 1;
+  box-shadow:
+    inset 0 0 80px 20px rgba(0, 0, 0, 0.25),
+    inset 0 0 30px 10px rgba(40, 80, 60, 0.15);
+}
+
+.cockpit[data-intensity="danger"]::before {
+  opacity: 1;
+  box-shadow:
+    inset 0 0 120px 40px rgba(0, 0, 0, 0.4),
+    inset 0 0 60px 20px rgba(120, 50, 20, 0.15);
+}
+
+.cockpit[data-intensity="critical"]::before {
+  opacity: 1;
+  box-shadow:
+    inset 0 0 160px 60px rgba(0, 0, 0, 0.55),
+    inset 0 0 80px 30px rgba(180, 40, 20, 0.2);
+}
+
+/* ─── Environmental intensity: screen shake ──────────────────────────────── */
+
+.cockpit[data-intensity="danger"] .mainGrid {
+  animation: intensityShakeMild 4s ease-in-out infinite;
+}
+
+.cockpit[data-intensity="critical"] .mainGrid {
+  animation: intensityShakeHard 1.8s ease-in-out infinite;
+}
+
+@keyframes intensityShakeMild {
+  0%, 100% { transform: none; }
+  22% { transform: translate(0.5px, 0.3px); }
+  23% { transform: none; }
+  67% { transform: translate(-0.4px, 0.5px); }
+  68% { transform: none; }
+  89% { transform: translate(0.3px, -0.4px); }
+  90% { transform: none; }
+}
+
+@keyframes intensityShakeHard {
+  0%, 100% { transform: none; }
+  8% { transform: translate(1.2px, -0.8px); }
+  10% { transform: none; }
+  32% { transform: translate(-1px, 0.6px); }
+  34% { transform: none; }
+  55% { transform: translate(0.8px, 1px) rotate(0.1deg); }
+  57% { transform: none; }
+  78% { transform: translate(-0.6px, -1.2px); }
+  80% { transform: none; }
+}
+
+/* ─── Environmental intensity: panel border glow ─────────────────────────── */
+
+.cockpit[data-intensity="tense"] .sensorPanel,
+.cockpit[data-intensity="tense"] .opsPanel,
+.cockpit[data-intensity="tense"] .depthGauge {
+  border-color: rgba(133, 255, 196, 0.28);
+  transition: border-color 1.5s ease, box-shadow 1.5s ease;
+}
+
+.cockpit[data-intensity="danger"] .sensorPanel,
+.cockpit[data-intensity="danger"] .opsPanel,
+.cockpit[data-intensity="danger"] .depthGauge {
+  border-color: rgba(200, 180, 100, 0.3);
+  box-shadow:
+    inset 0 0 0 1px rgba(200, 150, 50, 0.06),
+    0 0 50px rgba(160, 100, 30, 0.12);
+  transition: border-color 1s ease, box-shadow 1s ease;
+}
+
+.cockpit[data-intensity="critical"] .sensorPanel,
+.cockpit[data-intensity="critical"] .opsPanel,
+.cockpit[data-intensity="critical"] .depthGauge {
+  border-color: rgba(255, 100, 80, 0.35);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 60, 40, 0.1),
+    0 0 60px rgba(200, 40, 25, 0.2);
+  animation: intensityBorderPulse 1.4s ease-in-out infinite;
+  transition: border-color 0.6s ease, box-shadow 0.6s ease;
+}
+
+@keyframes intensityBorderPulse {
+  0%, 100% {
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 60, 40, 0.1),
+      0 0 60px rgba(200, 40, 25, 0.2);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 60, 40, 0.2),
+      0 0 80px rgba(200, 40, 25, 0.35);
+  }
+}
+
+/* ─── Environmental intensity: text color shift ──────────────────────────── */
+
+.cockpit[data-intensity="danger"] .terminalLog {
+  color: rgba(220, 240, 200, 0.85);
+  text-shadow: 0 0 4px rgba(180, 160, 80, 0.2);
+}
+
+.cockpit[data-intensity="critical"] .terminalLog {
+  color: rgba(255, 220, 180, 0.9);
+  text-shadow: 0 0 5px rgba(200, 100, 60, 0.25);
+}
+
+/* ─── Environmental intensity: sensor desaturation ───────────────────────── */
+
+.cockpit[data-intensity="danger"] .sensorDisplay {
+  filter: saturate(0.85) contrast(1.05);
+}
+
+.cockpit[data-intensity="critical"] .sensorDisplay {
+  filter: saturate(0.7) contrast(1.12) brightness(0.92);
+}
+
+/* ─── Crush depth: abyss-specific pressure visuals ───────────────────────── */
+
+.cockpit[data-depth-band="abyss"] .depthGauge {
+  border-color: rgba(255, 80, 60, 0.35);
+  animation: crushDepthPulse 2.2s ease-in-out infinite;
+}
+
+.cockpit[data-depth-band="abyss"] .depthNodeActive {
+  color: #ff6b4a !important;
+  text-shadow: 0 0 8px rgba(255, 80, 50, 0.6);
+}
+
+.cockpit[data-depth-band="abyss"] .backgroundGlow {
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 80, 50, 0.03) 0,
+      rgba(255, 80, 50, 0.03) 1px,
+      transparent 2px,
+      transparent 5px
+    ),
+    radial-gradient(circle at center, rgba(180, 40, 20, 0.12), transparent 45%);
+}
+
+.cockpit[data-depth-band="deep"] .depthGauge {
+  border-color: rgba(100, 180, 255, 0.25);
+}
+
+.cockpit[data-depth-band="deep"] .depthNodeActive {
+  color: #7bc4ff !important;
+  text-shadow: 0 0 6px rgba(100, 170, 255, 0.4);
+}
+
+@keyframes crushDepthPulse {
+  0%, 100% {
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 60, 40, 0.06),
+      0 0 30px rgba(200, 30, 15, 0.1);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 60, 40, 0.15),
+      0 0 50px rgba(200, 30, 15, 0.25);
+  }
+}
+
+/* ─── Eldritch: breathing ─────────────────────────────────────────────────── */
+
+.eldritchBreatheSlow {
+  animation: eldritchBreathe 6s ease-in-out infinite;
+}
+
+.eldritchBreatheMid {
+  animation: eldritchBreathe 3.5s ease-in-out infinite;
+}
+
+.eldritchBreatheFast {
+  animation: eldritchBreathe 2s ease-in-out infinite;
+}
+
+@keyframes eldritchBreathe {
+  0%, 100% {
+    letter-spacing: inherit;
+    opacity: 1;
+    text-shadow: 0 0 5px rgba(114, 255, 176, 0.82), 0 0 16px rgba(44, 181, 117, 0.32);
+  }
+  50% {
+    letter-spacing: 0.03em;
+    opacity: 0.95;
+    text-shadow: 0 0 8px rgba(114, 255, 176, 0.6), 0 0 24px rgba(44, 181, 117, 0.5);
+  }
+}
+
+/* ─── Eldritch: character bleed ───────────────────────────────────────────── */
+
+.eldritchBleedLight .terminalLine {
+  text-shadow: 0 1px 2px rgba(140, 255, 183, 0.2);
+}
+
+.eldritchBleedMid .terminalLine {
+  text-shadow:
+    0 2px 3px rgba(140, 255, 183, 0.25),
+    0 4px 5px rgba(140, 255, 183, 0.1);
+}
+
+.eldritchBleedHeavy .terminalLine {
+  text-shadow:
+    0 3px 4px rgba(140, 255, 183, 0.3),
+    0 6px 8px rgba(140, 255, 183, 0.15),
+    0 10px 12px rgba(100, 200, 150, 0.08);
+}
+
+/* ─── Eldritch: phantom line ──────────────────────────────────────────────── */
+
+.phantomLine {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding: 0.3rem 0.75rem;
+  pointer-events: none;
+  z-index: 10;
+  animation: phantomFlicker 0.6s ease-in-out forwards;
+  opacity: 0;
+  color: rgba(180, 255, 220, 0.5);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes phantomFlicker {
+  0% { opacity: 0; transform: translateX(-2px); }
+  15% { opacity: 0.6; transform: none; }
+  40% { opacity: 0.35; }
+  60% { opacity: 0.55; transform: translateX(1px); }
+  85% { opacity: 0.2; }
+  100% { opacity: 0; transform: translateX(-1px); }
+}
+
+/* ─── Eldritch: hidden messages ───────────────────────────────────────────── */
+
+.hiddenMessage {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+  font-size: 0.52rem;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  animation: hiddenFade 4s ease-in-out forwards;
+  opacity: 0;
+}
+
+.hiddenMessageDim {
+  color: rgba(140, 255, 183, 0.06);
+}
+
+.hiddenMessageMid {
+  color: rgba(140, 255, 183, 0.10);
+}
+
+.hiddenMessageBright {
+  color: rgba(140, 255, 183, 0.16);
+}
+
+@keyframes hiddenFade {
+  0% { opacity: 0; }
+  20% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ─── Eldritch: cursor possession ─────────────────────────────────────────── */
+
+.terminalInputPossessed {
+  color: rgba(200, 150, 255, 0.85) !important;
+  text-shadow: 0 0 6px rgba(180, 120, 255, 0.4);
+  animation: possessedPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes possessedPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+
+/* ─── Eldritch: gauge stuck ───────────────────────────────────────────────── */
+
+.gaugeStuck {
+  position: relative;
+  cursor: pointer !important;
+}
+
+.gaugeStuck::after {
+  content: "STUCK — CLICK TO RESET";
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.38rem;
+  letter-spacing: 0.15em;
+  color: rgba(255, 120, 120, 0.7);
+  animation: stuckBlink 1s step-end infinite;
+  white-space: nowrap;
+}
+
+@keyframes stuckBlink {
+  0%, 50% { opacity: 1; }
+  51%, 100% { opacity: 0; }
+}
+
+.gaugeStuck .gaugeReadout,
+.gaugeStuck strong {
+  color: rgba(255, 180, 120, 0.6) !important;
+  text-shadow: none !important;
+}
+
+/* ─── Eldritch: gauge static ──────────────────────────────────────────────── */
+
+.gaugeStaticOverlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 14, 10, 0.9);
+  color: rgba(140, 255, 183, 0.5);
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  z-index: 5;
+  pointer-events: none;
+  animation: staticFlash 0.4s ease-out forwards;
+}
+
+@keyframes staticFlash {
+  0% { opacity: 1; }
+  70% { opacity: 0.8; }
+  100% { opacity: 0; }
+}
+
+/* ─── Eldritch: narrator lie correction ───────────────────────────────────── */
+
+.narratorLie {
+  color: rgba(255, 200, 150, 0.75) !important;
+  font-style: italic;
+}
+
+/* ─── Eldritch: self-aware message ────────────────────────────────────────── */
+
+.selfAwareMsg {
+  color: rgba(200, 150, 255, 0.7) !important;
+}
+
+.selfAwareMsg .terminalSpeaker {
+  color: rgba(180, 120, 255, 0.5) !important;
+}
+
+/* ─── Eldritch: fourth-wall message ───────────────────────────────────────── */
+
+.fourthWallMsg {
+  color: rgba(150, 200, 255, 0.55) !important;
+  font-family: monospace;
+  font-size: 0.72rem !important;
+  letter-spacing: 0.06em;
+}
+
+/* ─── Eldritch: command refusal ───────────────────────────────────────────── */
+
+.refusalMsg {
+  color: rgba(255, 120, 120, 0.85) !important;
+  font-weight: bold;
+}
+
+/* ─── Mission End Overlay ─────────────────────────────────────────────────── */
+
+.endOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: endOverlayIn 1.2s ease-out forwards;
+}
+
+.endOverlayFail {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(40, 5, 5, 0.92) 0%,
+    rgba(10, 2, 2, 0.96) 60%,
+    rgba(1, 1, 1, 0.98) 100%
+  );
+}
+
+.endOverlayWin {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(4, 40, 25, 0.90) 0%,
+    rgba(2, 14, 10, 0.95) 60%,
+    rgba(1, 4, 3, 0.98) 100%
+  );
+}
+
+@keyframes endOverlayIn {
+  0% {
+    opacity: 0;
+    backdrop-filter: blur(0);
+  }
+  15% {
+    opacity: 0.3;
+  }
+  30% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 1;
+    backdrop-filter: blur(6px);
+  }
+}
+
+.endOverlayScanlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    180deg,
+    transparent 0,
+    transparent 2px,
+    rgba(255, 255, 255, 0.015) 2px,
+    rgba(255, 255, 255, 0.015) 4px
+  );
+  pointer-events: none;
+}
+
+.endOverlayContent {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 3rem;
+  animation: endContentIn 0.8s ease-out 0.4s both;
+}
+
+@keyframes endContentIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.8) translateY(20px);
+    filter: blur(8px);
+  }
+  60% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+  }
+}
+
+.endOverlayIcon {
+  font-size: 3rem;
+  line-height: 1;
+  animation: endIconPulse 2s ease-in-out infinite;
+}
+
+.endIconFail {
+  color: #ff4444;
+  text-shadow:
+    0 0 20px rgba(255, 68, 68, 0.8),
+    0 0 40px rgba(255, 68, 68, 0.4),
+    0 0 80px rgba(255, 68, 68, 0.2);
+}
+
+.endIconWin {
+  color: #8cffb7;
+  text-shadow:
+    0 0 20px rgba(140, 255, 183, 0.8),
+    0 0 40px rgba(140, 255, 183, 0.4),
+    0 0 80px rgba(140, 255, 183, 0.2);
+}
+
+@keyframes endIconPulse {
+  0%, 100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.05);
+    filter: brightness(1.3);
+  }
+}
+
+.endOverlayTitle {
+  font-family: var(--font-display), sans-serif;
+  font-size: clamp(1.2rem, 3vw, 2rem);
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  animation: endTitleGlitch 3s ease-in-out infinite;
+}
+
+.endTitleFail {
+  color: #ff4444;
+  text-shadow:
+    0 0 10px rgba(255, 68, 68, 0.6),
+    0 0 30px rgba(255, 68, 68, 0.3);
+}
+
+.endTitleWin {
+  color: #8cffb7;
+  text-shadow:
+    0 0 10px rgba(140, 255, 183, 0.6),
+    0 0 30px rgba(140, 255, 183, 0.3);
+}
+
+@keyframes endTitleGlitch {
+  0%, 92%, 100% {
+    transform: none;
+  }
+  93% {
+    transform: translateX(3px) skewX(2deg);
+    text-shadow:
+      -3px 0 rgba(255, 0, 0, 0.5),
+      3px 0 rgba(0, 255, 100, 0.3);
+  }
+  94% {
+    transform: translateX(-2px);
+  }
+  95% {
+    transform: none;
+  }
+}
+
+.endOverlaySub {
+  font-size: 0.82rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.7);
+  animation: endSubIn 0.6s ease-out 0.8s both;
+}
+
+@keyframes endSubIn {
+  0% {
+    opacity: 0;
+    letter-spacing: 0.8em;
+  }
+  100% {
+    opacity: 1;
+    letter-spacing: 0.18em;
+  }
+}
+
+.endOverlayFlavor {
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.35);
+  max-width: 400px;
+  text-align: center;
+  line-height: 1.6;
+  animation: endFadeIn 0.5s ease-out 1.2s both;
+}
+
+.endOverlayHint {
+  font-size: 0.62rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.25);
+  margin-top: 1rem;
+  animation: endHintBlink 1.5s ease-in-out 2s infinite both;
+}
+
+@keyframes endFadeIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes endHintBlink {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 0.6; }
+}
+
+/* Static noise for fail overlay */
+.endOverlayStatic {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.08'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+  pointer-events: none;
+  animation: endStaticFlicker 0.15s step-end infinite;
+}
+
+@keyframes endStaticFlicker {
+  0% { opacity: 0.4; transform: translate(0, 0); }
+  25% { opacity: 0.6; transform: translate(-1px, 1px); }
+  50% { opacity: 0.3; transform: translate(1px, -1px); }
+  75% { opacity: 0.5; transform: translate(-1px, -1px); }
+  100% { opacity: 0.4; transform: translate(0, 0); }
+}
+
+/* Green sweep for win overlay */
+.endOverlaySweep {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.endOverlaySweep::before {
+  content: "";
+  position: absolute;
+  left: -10%;
+  top: -100%;
+  width: 120%;
+  height: 100%;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(140, 255, 183, 0.06) 45%,
+    rgba(140, 255, 183, 0.12) 50%,
+    rgba(140, 255, 183, 0.06) 55%,
+    transparent 100%
+  );
+  animation: endSweepDown 3s ease-in-out infinite;
+}
+
+@keyframes endSweepDown {
+  0% { transform: translateY(-100%); }
+  100% { transform: translateY(300%); }
+}
+
 /* ─── Reduced motion ──────────────────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
@@ -855,10 +2148,20 @@
   .sensorDisplay,
   .proximityDisplay,
   .sensorPanel,
-  .terminalPanel,
-  .rightPanel,
+  .opsPanel,
   .depthGauge,
-  .backgroundGlow {
+  .backgroundGlow,
+  .alarmBulb,
+  .threatChevron,
+  .mainGrid,
+  .endOverlay,
+  .endOverlayStatic,
+  .endOverlaySweep::before,
+  .endOverlayContent,
+  .endOverlayIcon,
+  .endOverlayTitle,
+  .endOverlaySub,
+  .endOverlayHint {
     animation: none !important;
     filter: none !important;
   }

@@ -1,5 +1,5 @@
-import { SubmarineGame } from "@/components/game/SubmarineGame";
+import { CampaignShell } from "@/components/game/CampaignShell";
 
 export default function Home() {
-  return <SubmarineGame />;
+  return <CampaignShell />;
 }

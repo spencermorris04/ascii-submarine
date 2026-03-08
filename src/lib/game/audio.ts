@@ -4,6 +4,18 @@ import { useEffect, useRef } from "react";
 
 import type { AudioCue, GameState } from "./types";
 
+/** Environmental intensity factors passed from the game component */
+export interface EnvironmentIntensity {
+  total: number;
+  crush: number;
+  proximity: number;
+  pursuit: number;
+  tier: "calm" | "tense" | "danger" | "critical";
+  nearestDist: number;
+  nearestType: string;
+  pursuers: number;
+}
+
 // ─── Pink noise buffer (Voss-McCartney algorithm) ──────────────────────────────
 
 function makePinkNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -140,6 +152,46 @@ function playCueDamage(ctx: AudioContext, out: GainNode, pink: AudioBuffer) {
   creak.connect(cg); cg.connect(out);
   creakLfo.start(now + 0.16); creak.start(now + 0.18);
   creak.stop(now + 2.2); creakLfo.stop(now + 2.2);
+}
+
+// Depth charge: distant boom with echoing rumble
+function playCueDepthCharge(ctx: AudioContext, out: GainNode, pink: AudioBuffer) {
+  const now = ctx.currentTime;
+
+  // Low frequency impact boom
+  const boom = ctx.createOscillator();
+  const bg = ctx.createGain();
+  boom.type = "sine";
+  boom.frequency.setValueAtTime(60, now);
+  boom.frequency.exponentialRampToValueAtTime(25, now + 0.8);
+  bg.gain.setValueAtTime(0.00001, now);
+  bg.gain.exponentialRampToValueAtTime(0.08, now + 0.02);
+  bg.gain.exponentialRampToValueAtTime(0.00001, now + 1.2);
+  boom.connect(bg); bg.connect(out);
+  boom.start(now); boom.stop(now + 1.3);
+
+  // Noise burst — the splash/rumble
+  const ns = ctx.createBufferSource();
+  const nf = ctx.createBiquadFilter();
+  const ng = ctx.createGain();
+  ns.buffer = pink;
+  nf.type = "lowpass"; nf.frequency.value = 200; nf.Q.value = 0.7;
+  ng.gain.setValueAtTime(0.00001, now + 0.01);
+  ng.gain.exponentialRampToValueAtTime(0.06, now + 0.03);
+  ng.gain.exponentialRampToValueAtTime(0.00001, now + 0.9);
+  ns.connect(nf); nf.connect(ng); ng.connect(out);
+  ns.start(now); ns.stop(now + 1.0);
+
+  // Echoing rumble tail
+  const echo = ctx.createOscillator();
+  const eg = ctx.createGain();
+  echo.type = "triangle";
+  echo.frequency.value = 38;
+  eg.gain.setValueAtTime(0.00001, now + 0.3);
+  eg.gain.exponentialRampToValueAtTime(0.025, now + 0.4);
+  eg.gain.exponentialRampToValueAtTime(0.00001, now + 2.5);
+  echo.connect(eg); eg.connect(out);
+  echo.start(now + 0.3); echo.stop(now + 2.6);
 }
 
 // Monster: infrasonic pulse + harmonic series + low noise breath
@@ -342,6 +394,12 @@ interface AmbientLayers {
   tensionOsc: OscillatorNode;    tensionVibLfo: OscillatorNode; tensionVibGain: GainNode; tensionGain: GainNode;
   depthOsc: OscillatorNode;      depthPulseLfo: OscillatorNode; depthPulseGain: GainNode; depthGain: GainNode;
   shepard: ShephardSystem;
+  // L8: Corruption choir — detuned triangle waves with slow beating
+  choirOsc1: OscillatorNode;     choirOsc2: OscillatorNode;     choirOsc3: OscillatorNode; choirGain: GainNode;
+  // L9: Abyss resonance — infrasonic pulsing
+  abyssOsc: OscillatorNode;      abyssLfo: OscillatorNode;      abyssLfoGain: GainNode;   abyssGain: GainNode;
+  // L10: Eldritch proximity — filtered noise that thins the soundscape
+  eldritchSource: AudioBufferSourceNode; eldritchFilter: BiquadFilterNode; eldritchGain: GainNode;
 }
 
 function buildAmbientLayers(ctx: AudioContext, master: GainNode, pink: AudioBuffer): AmbientLayers {
@@ -413,6 +471,35 @@ function buildAmbientLayers(ctx: AudioContext, master: GainNode, pink: AudioBuff
   // L7: Shepard descending ladder
   const shepard = buildShephardSystem(ctx, master);
 
+  // L8: Corruption choir — three detuned triangle waves that beat against each other
+  const choirOsc1 = mkOsc("triangle", 62);
+  const choirOsc2 = mkOsc("triangle", 63.7);  // ~1.7 Hz beating
+  const choirOsc3 = mkOsc("triangle", 65.8);  // ~2.1 Hz beating
+  const choirGain = mkGain();
+  const choirFilter = ctx.createBiquadFilter();
+  choirFilter.type = "lowpass"; choirFilter.frequency.value = 180; choirFilter.Q.value = 1.2;
+  choirOsc1.connect(choirFilter); choirOsc2.connect(choirFilter); choirOsc3.connect(choirFilter);
+  choirFilter.connect(choirGain); choirGain.connect(master);
+  choirOsc1.start(); choirOsc2.start(); choirOsc3.start();
+
+  // L9: Abyss resonance — 20 Hz infrasonic pulsing, active in deep zones
+  const abyssOsc = mkOsc("sine", 20);
+  const abyssLfo = mkOsc("sine", 0.08);
+  const abyssLfoGain = mkGain(0);
+  const abyssGain = mkGain();
+  abyssLfo.connect(abyssLfoGain); abyssLfoGain.connect(abyssOsc.frequency);
+  abyssOsc.connect(abyssGain); abyssGain.connect(master);
+  abyssOsc.start(); abyssLfo.start();
+
+  // L10: Eldritch proximity — high-passed pink noise, eerie thinning effect
+  const eldritchSource = ctx.createBufferSource();
+  eldritchSource.buffer = pink; eldritchSource.loop = true;
+  const eldritchFilter = ctx.createBiquadFilter();
+  eldritchFilter.type = "highpass"; eldritchFilter.frequency.value = 2200; eldritchFilter.Q.value = 3.0;
+  const eldritchGain = mkGain();
+  eldritchSource.connect(eldritchFilter); eldritchFilter.connect(eldritchGain); eldritchGain.connect(master);
+  eldritchSource.start();
+
   return {
     deepOsc, deepGain,
     engOsc1, engOsc2, engGain,
@@ -421,12 +508,17 @@ function buildAmbientLayers(ctx: AudioContext, master: GainNode, pink: AudioBuff
     tensionOsc, tensionVibLfo, tensionVibGain, tensionGain,
     depthOsc, depthPulseLfo, depthPulseGain, depthGain,
     shepard,
+    choirOsc1, choirOsc2, choirOsc3, choirGain,
+    abyssOsc, abyssLfo, abyssLfoGain, abyssGain,
+    eldritchSource, eldritchFilter, eldritchGain,
   };
 }
 
 const SMOOTH = 1.5; // default setTargetAtTime time-constant (seconds)
 
-function updateAmbientLayers(layers: AmbientLayers, state: GameState, ctx: AudioContext) {
+const DEFAULT_INTENSITY: EnvironmentIntensity = { total: 0, crush: 0, proximity: 0, pursuit: 0, tier: "calm", nearestDist: Infinity, nearestType: "", pursuers: 0 };
+
+function updateAmbientLayers(layers: AmbientLayers, state: GameState, ctx: AudioContext, corruption = 0, intensity: EnvironmentIntensity = DEFAULT_INTENSITY) {
   const now = ctx.currentTime;
 
   // L1: Always-present deep hum
@@ -501,8 +593,103 @@ function updateAmbientLayers(layers: AmbientLayers, state: GameState, ctx: Audio
   }[state.player.depth];
 
   layers.shepard.centerLog2  = shepardCenter;
-  layers.shepard.descentRate = shepardRate;
+  layers.shepard.descentRate = shepardRate + corruption * 0.0008; // corruption accelerates descent
   layers.shepard.masterVol   = shepardVol;
+
+  // L8: Corruption choir — detuned triangle beating, scales with corruption
+  const choirVol = corruption < 20 ? 0.00001 : Math.min(0.035, (corruption - 20) / 80 * 0.035);
+  layers.choirGain.gain.setTargetAtTime(choirVol, now, SMOOTH);
+  // Detune increases with corruption for more unsettling beating
+  layers.choirOsc2.frequency.setTargetAtTime(63.7 + corruption * 0.02, now, SMOOTH);
+  layers.choirOsc3.frequency.setTargetAtTime(65.8 + corruption * 0.04, now, SMOOTH);
+
+  // L9: Abyss resonance — infrasonic pulsing, active at deep/abyss in later zones
+  const isDeepEnough = state.player.depth === "deep" || state.player.depth === "abyss";
+  const abyssVol = isDeepEnough && corruption > 30
+    ? Math.min(0.045, (corruption - 30) / 70 * 0.045)
+    : 0.00001;
+  layers.abyssGain.gain.setTargetAtTime(abyssVol, now, SMOOTH);
+  layers.abyssLfoGain.gain.setTargetAtTime(isDeepEnough ? 4 : 0, now, SMOOTH);
+  layers.abyssLfo.frequency.setTargetAtTime(0.08 + corruption * 0.001, now, SMOOTH);
+
+  // L10: Eldritch proximity — thinning noise when eldritch contacts are near
+  const eldritchContact = state.contacts.find(c =>
+    c.alive && (c.type === "echo-hunter" || c.type === "depth-worm" || c.type === "the-choir" || c.type === "mimic")
+  );
+  let eldritchVol = 0.00001;
+  if (eldritchContact) {
+    const dx = eldritchContact.x - state.player.x;
+    const dy = eldritchContact.y - state.player.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist < 30) {
+      eldritchVol = Math.min(0.025, (1 - dist / 30) * 0.025);
+    }
+  }
+  layers.eldritchGain.gain.setTargetAtTime(eldritchVol, now, SMOOTH * 0.5);
+
+  // ─── Environmental intensity modulation ───────────────────────────────────
+  // Boost existing layers based on composite intensity for a visceral feel.
+
+  // Crush depth: deepen the ocean hum, increase depth pressure throb
+  if (intensity.crush > 0) {
+    const crushBoost = intensity.crush;
+    // Ocean hum gets darker and louder
+    layers.deepOsc.frequency.setTargetAtTime(55 - crushBoost * 15, now, SMOOTH); // drop pitch
+    layers.deepGain.gain.setTargetAtTime(0.015 + crushBoost * 0.025, now, SMOOTH);
+    // Depth pressure throb intensifies regardless of corruption
+    layers.depthGain.gain.setTargetAtTime(
+      Math.max(depthPressure.vol, 0.020 + crushBoost * 0.035), now, SMOOTH
+    );
+    layers.depthPulseLfo.frequency.setTargetAtTime(
+      Math.max(depthPressure.lfoRate, 0.15 + crushBoost * 0.2), now, SMOOTH
+    );
+    layers.depthPulseGain.gain.setTargetAtTime(
+      Math.max(depthPressure.lfoDepth, crushBoost * 16), now, SMOOTH
+    );
+    // Abyss resonance responds to crush even without corruption
+    if (crushBoost > 0.3) {
+      layers.abyssGain.gain.setTargetAtTime(
+        Math.max(abyssVol, crushBoost * 0.04), now, SMOOTH
+      );
+      layers.abyssLfoGain.gain.setTargetAtTime(6, now, SMOOTH);
+    }
+  }
+
+  // Proximity: water noise thins, tension rises, engine feels strained
+  if (intensity.proximity > 0) {
+    const proxFactor = intensity.proximity;
+    // Water noise gets quieter — the world goes silent as danger closes in
+    layers.noiseGain.gain.setTargetAtTime(
+      noiseParams.vol * (1 - proxFactor * 0.5), now, SMOOTH * 0.4
+    );
+    // Tension string reacts even at low stress when enemies are close
+    const proxTension = Math.max(stressNorm, proxFactor * 0.7);
+    layers.tensionGain.gain.setTargetAtTime(proxTension * 0.035, now, SMOOTH * 0.5);
+    layers.tensionVibGain.gain.setTargetAtTime(proxTension * 22, now, SMOOTH * 0.5);
+    // Shepard descent accelerates slightly
+    layers.shepard.descentRate += proxFactor * 0.04;
+    layers.shepard.masterVol = Math.min(0.020, shepardVol + proxFactor * 0.008);
+  }
+
+  // Pursuit: engine strain, heightened tension, faster Shepard
+  if (intensity.pursuit > 0) {
+    const pursuitFactor = intensity.pursuit;
+    // Engine sounds more strained — detune increases
+    layers.engOsc2.frequency.setTargetAtTime(
+      engParams.freq * (1.034 + pursuitFactor * 0.02), now, SMOOTH
+    );
+    layers.engGain.gain.setTargetAtTime(
+      engParams.vol * (1 + pursuitFactor * 0.4), now, SMOOTH * 0.6
+    );
+    // Shepard ladder: pursuit makes it feel like descending faster
+    layers.shepard.descentRate += pursuitFactor * 0.06;
+    // Monster pulse gets a boost from general pursuit even without a monster
+    if (pursuitFactor > 0.5) {
+      layers.monsterGain.gain.setTargetAtTime(
+        Math.max(monsterParams.vol, pursuitFactor * 0.04), now, SMOOTH * 0.5
+      );
+    }
+  }
 }
 
 function stopAmbientLayers(layers: AmbientLayers) {
@@ -514,6 +701,9 @@ function stopAmbientLayers(layers: AmbientLayers) {
     layers.monsterCarrier, layers.monsterLfo,
     layers.tensionOsc, layers.tensionVibLfo,
     layers.depthOsc, layers.depthPulseLfo,
+    layers.choirOsc1, layers.choirOsc2, layers.choirOsc3,
+    layers.abyssOsc, layers.abyssLfo,
+    layers.eldritchSource,
   ];
   for (const n of nodes) {
     try { n.stop(); } catch (_) { /* already stopped */ }
@@ -522,7 +712,7 @@ function stopAmbientLayers(layers: AmbientLayers) {
 
 // ─── Hook ──────────────────────────────────────────────────────────────────────
 
-export function useAudioEngine(muted: boolean, state: GameState | null) {
+export function useAudioEngine(muted: boolean, state: GameState | null, corruption = 0, intensity: EnvironmentIntensity = DEFAULT_INTENSITY) {
   const ctxRef     = useRef<AudioContext | null>(null);
   const masterRef  = useRef<GainNode | null>(null);
   const pinkRef    = useRef<AudioBuffer | null>(null);
@@ -566,13 +756,14 @@ export function useAudioEngine(muted: boolean, state: GameState | null) {
       case "monster":  playCueMonster(ctx, out, pink); break;
       case "success":  playCueSuccess(ctx, out); break;
       case "terminal": playCueTerminal(ctx, out); break;
+      case "depth-charge": playCueDepthCharge(ctx, out, pink); break;
     }
   };
 
   // Ambient parameter update — runs after every render (state change = re-render = re-sync)
   useEffect(() => {
     if (!state || !ambientRef.current || !ctxRef.current) return;
-    updateAmbientLayers(ambientRef.current, state, ctxRef.current);
+    updateAmbientLayers(ambientRef.current, state, ctxRef.current, corruption, intensity);
   });
 
   // Mute/unmute via master gain fade

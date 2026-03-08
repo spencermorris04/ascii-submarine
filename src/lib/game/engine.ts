@@ -3,20 +3,39 @@ import { defaultUnlockRecord, mergeUnlockRecord } from "./storage";
 import type {
   AudioCue,
   Contact,
+  ContactBehavior,
+  ContactType,
   ConversationState,
   DepthBand,
+  DepthCharge,
+  EnemySpec,
   EndingType,
   EnemyAiState,
   ExtractionHeat,
   GameAction,
   GameState,
   HudSnapshot,
+  Loadout,
+  LoadoutMods,
   LockStage,
   MissionPhase,
   MonsterStage,
+  ObstacleSpec,
   TerminalEntry,
+  TorpedoType,
   UnlockRecord,
+  ZoneTemplate,
 } from "./types";
+import { DEFAULT_LOADOUT_MODS, DEFAULT_BEHAVIOR_PROFILE } from "./types";
+import { isPassable, moveWithCollision, findPassablePoint, terrainSDF, clampToTerrain, TERRAIN_LANDMARKS } from "./terrain";
+import {
+  generateShipAmbient,
+  getAmbientFlag,
+  transformOrpheusResponse,
+  generateEventReaction,
+  generateBehaviorCommentary,
+  CONVERSATION_CHAINS,
+} from "./narrative";
 
 const TICK_BATTERY_DRAIN = {
   silent: 0.02,
@@ -32,9 +51,9 @@ const TICK_SPEED = {
 
 const DEPTH_ORDER: DepthBand[] = ["surface", "periscope", "deep", "abyss"];
 
-const WORLD_LIMIT = 180;
+const WORLD_LIMIT = 500;
 const PING_RANGE = 88;
-const PERISCOPE_RANGE = 92;
+const PERISCOPE_RANGE = 92; // still used for periscope-depth lock targeting
 const TORPEDO_RANGE = 72;
 const EXTRACTION_RADIUS = 20;
 
@@ -46,9 +65,34 @@ const DEPTH_METRES: Record<DepthBand, number> = {
   abyss: -250,
 };
 
-// Periscope field-of-view (degrees)
-const SCOPE_H_FOV = 120;
-const SCOPE_V_FOV = 60;
+// ─── Depth-dependent sonar range multipliers ──────────────────────────────────
+// Surface is noisy (waves, biologics), deep is optimal, abyss has pressure distortion
+const DEPTH_PING_MULT: Record<DepthBand, number> = {
+  surface: 0.55,
+  periscope: 0.78,
+  deep: 1.0,
+  abyss: 0.82,
+};
+
+// ─── Thermocline ──────────────────────────────────────────────────────────────
+// The boundary between periscope and deep layers degrades sonar propagation.
+// Contacts across the thermocline (periscope↔deep, periscope↔abyss) get reduced
+// reveal ticks and detection confidence is harder to build.
+const THERMOCLINE_BOUNDARY = 1; // between depthIndex 1 (periscope) and 2 (deep)
+
+function crossesThermocline(d1: DepthBand, d2: DepthBand): boolean {
+  const i1 = depthIndex(d1);
+  const i2 = depthIndex(d2);
+  // Crosses if one is at/above periscope and the other is at/below deep
+  return (i1 <= THERMOCLINE_BOUNDARY && i2 > THERMOCLINE_BOUNDARY) ||
+         (i2 <= THERMOCLINE_BOUNDARY && i1 > THERMOCLINE_BOUNDARY);
+}
+
+// ─── Crush depth ──────────────────────────────────────────────────────────────
+const CRUSH_DEPTH_TICK_DAMAGE = 0.15; // hull damage per tick at abyss
+const CRUSH_DEPTH_LOW_HULL_THRESHOLD = 40; // increased damage below this hull %
+const CRUSH_DEPTH_LOW_HULL_DAMAGE = 0.35;
+
 
 function createRng(seed: number) {
   let value = seed >>> 0;
@@ -70,21 +114,23 @@ function wrapAngle(angle: number) {
   return (angle + 360) % 360;
 }
 
-function depthIndex(depth: DepthBand) {
+export function depthIndex(depth: DepthBand) {
   return DEPTH_ORDER.indexOf(depth);
 }
 
-function distanceTo(a: { x: number; y: number }, b: { x: number; y: number }) {
+export function distanceTo(a: { x: number; y: number }, b: { x: number; y: number }) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-function bearingFrom(a: { x: number; y: number }, b: { x: number; y: number }) {
+export function bearingFrom(a: { x: number; y: number }, b: { x: number; y: number }) {
   return wrapAngle((Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI);
 }
 
-function relativeBearing(playerHeading: number, bearing: number) {
+export function relativeBearing(playerHeading: number, bearing: number) {
   return ((bearing - playerHeading + 540) % 360) - 180;
 }
+
+export { PING_RANGE };
 
 function makeEntry(
   tick: number,
@@ -134,30 +180,77 @@ function randomBetween(rng: () => number, min: number, max: number) {
   return min + (max - min) * rng();
 }
 
+function nearestContactDistance(
+  x: number,
+  y: number,
+  contacts: Contact[],
+) {
+  if (contacts.length === 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  let nearest = Number.POSITIVE_INFINITY;
+  for (const contact of contacts) {
+    const dist = Math.hypot(x - contact.x, y - contact.y);
+    if (dist < nearest) {
+      nearest = dist;
+    }
+  }
+
+  return nearest;
+}
+
 function placeContact(
   rng: () => number,
+  existingContacts: Contact[],
   id: string,
-  type: Contact["type"],
+  type: ContactType,
   label: string,
   depth: DepthBand,
-  behavior: Contact["behavior"],
+  behavior: ContactBehavior,
   speed: number,
+  hp: number,
   radiusMin = 45,
   radiusMax = 145,
 ) {
-  const radius = randomBetween(rng, radiusMin, radiusMax);
-  const angle = randomBetween(rng, 0, Math.PI * 2);
+  const minSeparation = 8;
+  const maxAttempts = 32;
+  let bestPoint = findPassablePoint(rng, 0, 0, radiusMin, radiusMax, 80, depth);
+  let bestNearest = bestPoint
+    ? nearestContactDistance(bestPoint.x, bestPoint.y, existingContacts)
+    : -1;
+
+  for (let i = 0; i < maxAttempts; i += 1) {
+    const candidate = findPassablePoint(rng, 0, 0, radiusMin, radiusMax, 1, depth);
+    if (!candidate) {
+      continue;
+    }
+
+    const nearest = nearestContactDistance(candidate.x, candidate.y, existingContacts);
+    if (nearest >= minSeparation) {
+      bestPoint = candidate;
+      break;
+    }
+
+    if (nearest > bestNearest) {
+      bestPoint = candidate;
+      bestNearest = nearest;
+    }
+  }
+
+  const pos = bestPoint ?? { x: 0, y: 0 }; // fallback to origin if no passable point found
+
   return {
     id,
     type,
     label,
-    x: Math.cos(angle) * radius,
-    y: Math.sin(angle) * radius,
+    x: pos.x,
+    y: pos.y,
     heading: randomBetween(rng, 0, 360),
     speed,
     depth,
     alive: true,
-    hp: type === "boat" ? 1 : type === "submarine" ? 2 : 99,
+    hp,
     behavior,
     revealedTicks: 0,
     seenByPeriscope: false,
@@ -172,26 +265,76 @@ function placeContact(
   } satisfies Contact;
 }
 
+function createContactsFromSpecs(
+  rng: () => number,
+  enemies: EnemySpec[],
+  obstacles: ObstacleSpec[],
+  monsterPresence: string,
+): Contact[] {
+  const contacts: Contact[] = [];
+
+  // Enemies
+  let subIdx = 0;
+  let boatIdx = 0;
+  let otherIdx = 0;
+  for (const spec of enemies) {
+    let id: string;
+    if (spec.type === "submarine") { subIdx++; id = `sub-${subIdx}`; }
+    else if (spec.type === "boat") { boatIdx++; id = `boat-${boatIdx}`; }
+    else { otherIdx++; id = `enemy-${otherIdx}`; }
+
+    contacts.push(
+      placeContact(rng, contacts, id, spec.type, spec.label, spec.depth, spec.behavior, spec.speed, spec.hp, spec.spawnMin, spec.spawnMax),
+    );
+  }
+
+  // Monsters based on presence
+  if (monsterPresence === "active" || monsterPresence === "aggressive") {
+    contacts.push(
+      placeContact(rng, contacts, "monster-1", "monster", "Unclassified Mass", "abyss", "stalk", 0.7, 99, 50, 130),
+    );
+    if (monsterPresence === "aggressive") {
+      contacts.push(
+        placeContact(rng, contacts, "monster-2", "monster", "Unclassified Mass", "deep", "stalk", 0.75, 99, 40, 100),
+      );
+    }
+  } else if (monsterPresence === "distant") {
+    contacts.push(
+      placeContact(rng, contacts, "monster-1", "monster", "Unclassified Mass", "abyss", "stalk", 0.6, 99, 80, 160),
+    );
+  }
+
+  // Obstacles
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    contacts.push(
+      placeContact(rng, contacts, `obstacle-${i + 1}`, "obstacle", obs.label, obs.depth, "drift", 0, 99, obs.spawnMin, obs.spawnMax),
+    );
+  }
+
+  return contacts;
+}
+
 function createContacts(seed: number) {
   const rng = createRng(seed);
-  return [
-    // Submarines: closer spawn for faster first contact
-    placeContact(rng, "sub-1", "submarine", "Boreal Echo", "deep", "patrol", 1.1, 30, 90),
-    placeContact(rng, "sub-2", "submarine", "Silt Choir", "abyss", "patrol", 0.95, 55, 120),
-    // Boat: mid-range surface target
-    placeContact(rng, "boat-1", "boat", "Patrol Boat Pale-3", "surface", "surface-run", 1.35, 40, 100),
-    // Monsters: one near, one far
-    placeContact(rng, "monster-1", "monster", "Unclassified Mass", "abyss", "stalk", 0.7, 50, 130),
-    placeContact(rng, "monster-2", "monster", "Unclassified Mass", "deep", "stalk", 0.75, 60, 140),
-    // Obstacles: tighter band to force navigation choices
-    placeContact(rng, "obstacle-1", "obstacle", "Jagged Reef", "deep", "drift", 0, 18, 70),
-    placeContact(rng, "obstacle-2", "obstacle", "Wreck Column", "deep", "drift", 0, 22, 80),
-    placeContact(rng, "obstacle-3", "obstacle", "Basalt Needle", "abyss", "drift", 0, 25, 90),
-    placeContact(rng, "obstacle-4", "obstacle", "Collapsed Hull", "periscope", "drift", 0, 20, 75),
-    placeContact(rng, "obstacle-5", "obstacle", "Stone Shelf", "deep", "drift", 0, 30, 100),
-    placeContact(rng, "obstacle-6", "obstacle", "Pressure Ridge", "abyss", "drift", 0, 15, 60),
-    placeContact(rng, "obstacle-7", "obstacle", "Sunken Pylon", "deep", "drift", 0, 12, 50),
-  ];
+  return createContactsFromSpecs(
+    rng,
+    [
+      { type: "submarine", label: "Boreal Echo", depth: "deep", behavior: "patrol", speed: 1.1, hp: 2, spawnMin: 30, spawnMax: 90 },
+      { type: "submarine", label: "Silt Choir", depth: "abyss", behavior: "patrol", speed: 0.95, hp: 2, spawnMin: 55, spawnMax: 120 },
+      { type: "boat", label: "Patrol Boat Pale-3", depth: "surface", behavior: "surface-run", speed: 1.35, hp: 1, spawnMin: 40, spawnMax: 100 },
+    ],
+    [
+      { label: "Jagged Reef", depth: "deep", spawnMin: 18, spawnMax: 70 },
+      { label: "Wreck Column", depth: "deep", spawnMin: 22, spawnMax: 80 },
+      { label: "Basalt Needle", depth: "abyss", spawnMin: 25, spawnMax: 90 },
+      { label: "Collapsed Hull", depth: "periscope", spawnMin: 20, spawnMax: 75 },
+      { label: "Stone Shelf", depth: "deep", spawnMin: 30, spawnMax: 100 },
+      { label: "Pressure Ridge", depth: "abyss", spawnMin: 15, spawnMax: 60 },
+      { label: "Sunken Pylon", depth: "deep", spawnMin: 12, spawnMax: 50 },
+    ],
+    "active",
+  );
 }
 
 function createTranscript(unlocks: UnlockRecord) {
@@ -219,8 +362,43 @@ function createTranscript(unlocks: UnlockRecord) {
   ];
 }
 
-export function createInitialState(seed = Date.now(), unlocks: UnlockRecord = defaultUnlockRecord): GameState {
+export function createInitialState(
+  seed = Date.now(),
+  unlocks: UnlockRecord = defaultUnlockRecord,
+  zone?: ZoneTemplate,
+  loadout?: Loadout,
+): GameState {
   const mergedUnlocks = mergeUnlockRecord(unlocks);
+  const rng = createRng(seed);
+
+  // Contacts from zone template or defaults
+  const contacts = zone
+    ? createContactsFromSpecs(rng, zone.enemies, zone.obstacles, zone.monsterPresence)
+    : createContacts(seed);
+
+  // Objectives from zone template or defaults
+  const requiredSubs = zone?.requiredKills.subs ?? 2;
+  const requiredBoats = zone?.requiredKills.boats ?? 1;
+  const extraction = zone?.extractionOffset ?? { x: TERRAIN_LANDMARKS.extractionBay.x, y: TERRAIN_LANDMARKS.extractionBay.y };
+
+  // Apply loadout modifiers
+  const torpedoes = loadout?.torpedoCapacity ?? 4;
+  const baseNoise = loadout?.stealthCoating ? 16 : 22;
+  const sonarMult = loadout ? [1.0, 1.15, 1.3][loadout.sonarRange - 1] : 1.0;
+  const damageMult = loadout ? [1.0, 0.85, 0.7][loadout.hullPlating] : 1.0;
+  const batteryMult = loadout ? [1.0, 0.85, 0.7][loadout.batteryCapacity] : 1.0;
+  const torpedoType = loadout?.torpedoType ?? "standard";
+  const mods: LoadoutMods = { sonarRangeMultiplier: sonarMult, damageMultiplier: damageMult, batteryDrainMultiplier: batteryMult, torpedoType };
+
+  // Transcript from zone briefing or defaults
+  const transcript = zone
+    ? [
+        makeEntry(0, "system", "info", zone.briefing[0]),
+        ...zone.briefing.slice(1).map((line) => makeEntry(0, "terminal", "mystery", line)),
+        makeEntry(0, "terminal", "info", "Use A and D to turn, 1 to 3 for speed, [ and ] for depth, TAB to swap view, SPACE to ping, L to lock, F to fire, Q for quiet running."),
+      ]
+    : createTranscript(mergedUnlocks);
+
   return {
     seed,
     tick: 0,
@@ -234,23 +412,21 @@ export function createInitialState(seed = Date.now(), unlocks: UnlockRecord = de
       depth: "deep",
       hull: 100,
       battery: 100,
-      noise: 22,
-      torpedoes: 4,
+      noise: baseNoise,
+      torpedoes,
       stress: 10,
       quietTicks: 0,
     },
-    contacts: createContacts(seed),
+    contacts,
+    depthCharges: [],
     objective: {
-      requiredSubs: 2,
-      requiredBoats: 1,
+      requiredSubs,
+      requiredBoats,
       subsDestroyed: 0,
       boatsDestroyed: 0,
-      extraction: {
-        x: 156,
-        y: -138,
-      },
+      extraction,
     },
-    transcript: createTranscript(mergedUnlocks),
+    transcript,
     targetId: null,
     lockProgress: 0,
     pingCooldown: 0,
@@ -271,6 +447,12 @@ export function createInitialState(seed = Date.now(), unlocks: UnlockRecord = de
     } satisfies ConversationState,
     extractionHeat: "clean",
     networkAlertLevel: 0,
+    loadoutMods: mods,
+    decoyCount: loadout?.decoyCount ?? 0,
+    depthTransitionTicks: 99,
+    previousDepth: "deep",
+    corruption: 0,
+    behaviorProfile: { ...DEFAULT_BEHAVIOR_PROFILE },
   };
 }
 
@@ -279,14 +461,18 @@ export function getContactSnapshot(state: GameState, contact: Contact): HudSnaps
   const bearing = bearingFrom(state.player, contact);
   const relative = relativeBearing(state.player.heading, bearing);
   const depthDelta = Math.abs(depthIndex(state.player.depth) - depthIndex(contact.depth));
-  const periscopeReady = state.player.depth === "periscope" && contact.type === "boat";
+  const surfaceContact = contact.type === "boat" || contact.type === "destroyer";
+  const periscopeReady = state.player.depth === "periscope" && surfaceContact;
   const visibleByPeriscope =
     periscopeReady && distance <= PERISCOPE_RANGE && Math.abs(relative) <= 64 && contact.alive;
+  // Depth affects effective radar display range
+  const depthPingMult = DEPTH_PING_MULT[state.player.depth];
+  const effectiveRadarRange = PING_RANGE * depthPingMult * state.loadoutMods.sonarRangeMultiplier;
   const visibleByRadar =
     state.activeView === "radar" &&
     contact.revealedTicks > 0 &&
     contact.alive &&
-    distance <= PING_RANGE &&
+    distance <= effectiveRadarRange &&
     depthDelta <= 1;
 
   return {
@@ -298,7 +484,8 @@ export function getContactSnapshot(state: GameState, contact: Contact): HudSnaps
       contact.alive &&
       contact.type !== "monster" &&
       contact.type !== "obstacle" &&
-      ((contact.type === "submarine" && visibleByRadar) || (contact.type === "boat" && visibleByPeriscope)) &&
+      contact.type !== "decoy" &&
+      (visibleByRadar || visibleByPeriscope) &&
       distance <= TORPEDO_RANGE,
   };
 }
@@ -335,33 +522,71 @@ function movePlayer(state: GameState) {
   const velocity = TICK_SPEED[state.player.speed];
   const radians = (state.player.heading * Math.PI) / 180;
 
-  state.player.x = clamp(state.player.x + Math.cos(radians) * velocity, -WORLD_LIMIT, WORLD_LIMIT);
-  state.player.y = clamp(state.player.y + Math.sin(radians) * velocity, -WORLD_LIMIT, WORLD_LIMIT);
+  const nx = state.player.x + Math.cos(radians) * velocity;
+  const ny = state.player.y + Math.sin(radians) * velocity;
+
+  const result = moveWithCollision(state.player.x, state.player.y, nx, ny, state.player.depth);
+  state.player.x = result.x;
+  state.player.y = result.y;
+
+  // Wall scrape damage at flank speed
+  if (result.hitWall && state.player.speed === "flank") {
+    const dmg = 2 * state.loadoutMods.damageMultiplier;
+    state.player.hull = Math.max(0, state.player.hull - dmg);
+    if (state.tick % 12 === 0) {
+      pushEntry(state, "system", "warning", "Hull scraping against cave wall!");
+    }
+  }
 }
 
 function updateResources(state: GameState) {
+  const drainMult = state.loadoutMods.batteryDrainMultiplier;
+  const abyssDrain = state.player.depth === "abyss" ? 0.032 : state.player.depth === "deep" ? 0.005 : 0;
   state.player.battery = clamp(
     state.player.battery -
-      TICK_BATTERY_DRAIN[state.player.speed] -
-      (state.activeView === "periscope" ? 0.012 : 0) -
-      (state.player.depth === "abyss" ? 0.018 : 0),
+      (TICK_BATTERY_DRAIN[state.player.speed] * drainMult) -
+      abyssDrain,
     0,
     100,
   );
 
+  // Depth transition noise — decays over a few ticks
+  const depthNoisePenalty = state.depthTransitionTicks < 6 ? 8 * (1 - state.depthTransitionTicks / 6) : 0;
   const targetNoise =
     state.player.speed === "silent" ? 12 : state.player.speed === "standard" ? 28 : 55;
   const quietModifier = state.player.quietTicks > 0 ? -10 : 0;
   const pingModifier = state.recentPing > 0 ? 8 : 0;
 
-  state.player.noise = clamp(state.player.noise + (targetNoise + quietModifier + pingModifier - state.player.noise) * 0.35, 0, 100);
+  state.player.noise = clamp(state.player.noise + (targetNoise + quietModifier + pingModifier + depthNoisePenalty - state.player.noise) * 0.35, 0, 100);
   state.player.stress = clamp(
     state.player.stress +
-      (state.player.depth === "abyss" ? 0.42 : state.player.depth === "deep" ? 0.12 : -0.18) +
+      (state.player.depth === "abyss" ? 0.42 : state.player.depth === "deep" ? 0.12 : state.player.depth === "periscope" ? -0.1 : -0.18) +
       (state.player.speed === "flank" ? 0.12 : -0.04),
     0,
     100,
   );
+
+  // ── Crush depth hull damage at abyss ──
+  if (state.player.depth === "abyss") {
+    const crushDmg = state.player.hull < CRUSH_DEPTH_LOW_HULL_THRESHOLD
+      ? CRUSH_DEPTH_LOW_HULL_DAMAGE
+      : CRUSH_DEPTH_TICK_DAMAGE;
+    state.player.hull = Math.max(0, state.player.hull - crushDmg * state.loadoutMods.damageMultiplier);
+    // Periodic hull creaking warnings
+    if (state.tick % 30 === 0 && !state.sessionFlags.crushWarning) {
+      state.sessionFlags.crushWarning = true;
+      pushEntry(state, "terminal", "warning", "Hull plates groaning. We are below safe operating depth.");
+    }
+    if (state.tick % 50 === 0 && state.player.hull < CRUSH_DEPTH_LOW_HULL_THRESHOLD) {
+      pushEntry(state, "system", "alert", `Hull integrity ${Math.round(state.player.hull)}%. Crush depth is killing us. Rise NOW.`);
+      setCue(state, "damage");
+    }
+  } else if (state.sessionFlags.crushWarning) {
+    delete state.sessionFlags.crushWarning;
+  }
+
+  // Track depth transition ticks
+  state.depthTransitionTicks = Math.min(state.depthTransitionTicks + 1, 100);
 
   if (state.player.quietTicks > 0) {
     state.player.quietTicks -= 1;
@@ -384,6 +609,9 @@ function updateResources(state: GameState) {
 }
 
 function moveContacts(state: GameState) {
+  // Find active decoys for AI attraction
+  const activeDecoys = state.contacts.filter((c) => c.type === "decoy" && c.alive);
+
   for (const contact of state.contacts) {
     if (!contact.alive) {
       continue;
@@ -393,17 +621,57 @@ function moveContacts(state: GameState) {
       contact.revealedTicks -= 1;
     }
 
+    // Decoy expiry — dies when revealedTicks reaches 0
+    if (contact.type === "decoy") {
+      if (contact.revealedTicks <= 0) {
+        contact.alive = false;
+      }
+      continue; // decoys don't move
+    }
+
+    // Decoy attraction: submarines and destroyers investigate nearest active decoy
+    // instead of the player when a decoy is within 60 units
+    if (activeDecoys.length > 0 && (contact.type === "submarine" || contact.type === "destroyer") &&
+        (contact.aiState === "track" || contact.aiState === "firing-solution" || contact.aiState === "investigate")) {
+      const nearestDecoy = activeDecoys.reduce((best, d) => {
+        const dDist = distanceTo(contact, d);
+        return dDist < distanceTo(contact, best) ? d : best;
+      });
+      const decoyDist = distanceTo(contact, nearestDecoy);
+      if (decoyDist < 60) {
+        // Redirect toward decoy — break firing solution on player
+        contact.lastKnownPlayerX = nearestDecoy.x;
+        contact.lastKnownPlayerY = nearestDecoy.y;
+        contact.aiState = "investigate";
+        contact.detectionConfidence = Math.max(0, contact.detectionConfidence - 5);
+      }
+    }
+
     const playerDistance = distanceTo(contact, state.player);
     const playerBearing = bearingFrom(contact, state.player);
     let speedMultiplier = 1;
 
     switch (contact.behavior) {
       case "patrol": {
-        // Patrolling submarines adjust heading based on AI state
-        if (contact.type === "submarine" && (contact.aiState === "track" || contact.aiState === "firing-solution" || contact.aiState === "attack")) {
-          contact.heading = wrapAngle(contact.heading + relativeBearing(contact.heading, playerBearing) * 0.22);
+        // Patrolling submarines/destroyers adjust heading based on AI state
+        if ((contact.type === "submarine" || contact.type === "destroyer") &&
+            (contact.aiState === "track" || contact.aiState === "firing-solution" || contact.aiState === "attack")) {
+          // Wolf pack coordination: when network alert is high and multiple subs alive,
+          // distribute approach bearings to converge from different angles
+          let targetBearing = playerBearing;
+          if (state.networkAlertLevel > 70 && contact.type === "submarine") {
+            const aliveSubs = state.contacts.filter((c) => c.type === "submarine" && c.alive);
+            if (aliveSubs.length > 1) {
+              const subIdx = aliveSubs.indexOf(contact);
+              // Spread approach angles by 120° / numSubs
+              const offset = (subIdx / aliveSubs.length) * 360;
+              targetBearing = wrapAngle(playerBearing + offset);
+            }
+          }
+          contact.heading = wrapAngle(contact.heading + relativeBearing(contact.heading, targetBearing) * 0.22);
           speedMultiplier = 1.4;
-        } else if (contact.type === "submarine" && contact.aiState === "investigate" && contact.lastKnownPlayerX !== null) {
+        } else if ((contact.type === "submarine" || contact.type === "destroyer") &&
+                   contact.aiState === "investigate" && contact.lastKnownPlayerX !== null) {
           const investBearing = bearingFrom(contact, { x: contact.lastKnownPlayerX!, y: contact.lastKnownPlayerY! });
           contact.heading = wrapAngle(contact.heading + relativeBearing(contact.heading, investBearing) * 0.14);
           speedMultiplier = 1.2;
@@ -438,8 +706,15 @@ function moveContacts(state: GameState) {
 
     if (contact.speed > 0) {
       const radians = (contact.heading * Math.PI) / 180;
-      contact.x = clamp(contact.x + Math.cos(radians) * contact.speed * speedMultiplier, -WORLD_LIMIT, WORLD_LIMIT);
-      contact.y = clamp(contact.y + Math.sin(radians) * contact.speed * speedMultiplier, -WORLD_LIMIT, WORLD_LIMIT);
+      const cnx = contact.x + Math.cos(radians) * contact.speed * speedMultiplier;
+      const cny = contact.y + Math.sin(radians) * contact.speed * speedMultiplier;
+      const cmove = moveWithCollision(contact.x, contact.y, cnx, cny, contact.depth);
+      contact.x = cmove.x;
+      contact.y = cmove.y;
+      // Bounce heading off wall
+      if (cmove.hitWall) {
+        contact.heading = wrapAngle(contact.heading + 90 + Math.random() * 90);
+      }
     }
   }
 }
@@ -481,10 +756,20 @@ function updateEnemyAI(state: GameState) {
 
     if (contact.type === "submarine") {
       updateSubmarineAI(state, contact, dist, sameDepthZone);
+    } else if (contact.type === "destroyer") {
+      updateDestroyerAI(state, contact, dist);
     } else if (contact.type === "boat") {
       updateBoatDetection(state, contact);
     } else if (contact.type === "monster") {
       updateMonsterStage(state, contact, dist);
+    } else if (contact.type === "echo-hunter") {
+      updateEchoHunterAI(state, contact, dist);
+    } else if (contact.type === "mimic") {
+      updateMimicAI(state, contact);
+    } else if (contact.type === "depth-worm") {
+      updateDepthWormAI(state, contact, dist);
+    } else if (contact.type === "the-choir") {
+      updateChoirAI(state, contact, dist);
     }
   }
 }
@@ -495,15 +780,38 @@ function updateSubmarineAI(state: GameState, sub: Contact, dist: number, sameDep
   const veryQuiet = state.player.noise < 12 && state.player.quietTicks > 0;
   const depthDelta = Math.abs(depthIndex(sub.depth) - depthIndex(state.player.depth));
   const depthEvasion = depthDelta > 1;
+  const acrossThermo = crossesThermocline(state.player.depth, sub.depth);
 
   // Firing cooldown tick
   if (sub.firingCooldown > 0) sub.firingCooldown -= 1;
 
+  // ── Depth hunting: enemy subs change depth to match player when tracking ──
+  if ((sub.aiState === "track" || sub.aiState === "firing-solution" || sub.aiState === "attack") &&
+      depthDelta > 0 && state.tick % 12 === 0) {
+    // Move one band toward player's depth
+    const subDI = depthIndex(sub.depth);
+    const playerDI = depthIndex(state.player.depth);
+    const newDI = subDI + (playerDI > subDI ? 1 : -1);
+    const newDepth = DEPTH_ORDER[clamp(newDI, 0, DEPTH_ORDER.length - 1)];
+    // Subs won't surface — they stay at periscope or below
+    if (newDepth !== "surface") {
+      sub.depth = newDepth;
+      const huntFlag = `subHunt-${sub.id}`;
+      if (!state.sessionFlags[huntFlag]) {
+        state.sessionFlags[huntFlag] = true;
+        pushEntry(state, "terminal", "warning", `${sub.label} changing depth — it's hunting us across layers.`);
+      }
+    }
+  }
+
+  // Thermocline degrades detection across the boundary
+  const thermoMalus = acrossThermo ? 0.45 : 1.0;
+
   // Build detection confidence from noise and proximity
   if (sameDepthZone && (noiseHigh || pingNearby) && dist < 80) {
-    const rise = pingNearby ? 20 : 8;
+    const rise = (pingNearby ? 20 : 8) * thermoMalus;
     sub.detectionConfidence = clamp(sub.detectionConfidence + rise, 0, 100);
-    sub.alertLevel = clamp(sub.alertLevel + (pingNearby ? 16 : 5), 0, 100);
+    sub.alertLevel = clamp(sub.alertLevel + (pingNearby ? 16 : 5) * thermoMalus, 0, 100);
     sub.lastKnownPlayerX = state.player.x;
     sub.lastKnownPlayerY = state.player.y;
   } else if (veryQuiet || depthEvasion) {
@@ -577,6 +885,263 @@ function updateSubmarineAI(state: GameState, sub: Contact, dist: number, sameDep
   }
 }
 
+function updateDestroyerAI(state: GameState, destroyer: Contact, dist: number) {
+  // Destroyers are surface vessels that detect via sonar and drop depth charges
+  const noiseHigh = state.player.noise > 30;
+  const pingNearby = state.recentPing > 0 && dist < 80;
+  const playerShallow = state.player.depth === "surface" || state.player.depth === "periscope";
+  const acrossThermo = crossesThermocline(state.player.depth, destroyer.depth);
+
+  // Firing cooldown
+  if (destroyer.firingCooldown > 0) destroyer.firingCooldown -= 1;
+
+  // Surface exposure: destroyers see a surfaced player visually at close range
+  const surfaceVisible = state.player.depth === "surface" && dist < 50;
+  const periscopeDetectable = state.player.depth === "periscope" && dist < 30;
+
+  // Build detection confidence — much faster if player is shallow
+  const shallowBonus = surfaceVisible ? 22 : periscopeDetectable ? 10 : 0;
+  // Thermocline degrades sonar detection of deep targets
+  const thermoMalus = acrossThermo ? 0.5 : 1.0;
+
+  if ((noiseHigh || pingNearby || surfaceVisible || periscopeDetectable) && dist < 90) {
+    const baseRise = pingNearby ? 18 : 6;
+    const rise = (baseRise * thermoMalus) + shallowBonus;
+    destroyer.detectionConfidence = clamp(destroyer.detectionConfidence + rise, 0, 100);
+    const alertRise = (pingNearby ? 14 : 4) * thermoMalus + (surfaceVisible ? 18 : periscopeDetectable ? 8 : 0);
+    destroyer.alertLevel = clamp(destroyer.alertLevel + alertRise, 0, 100);
+    destroyer.lastKnownPlayerX = state.player.x;
+    destroyer.lastKnownPlayerY = state.player.y;
+  } else {
+    // Deeper player = harder to track, faster decay
+    const decayMult = acrossThermo ? 1.8 : 1.0;
+    destroyer.alertLevel = clamp(destroyer.alertLevel - 1.5 * decayMult, 0, 100);
+    destroyer.detectionConfidence = clamp(destroyer.detectionConfidence - 2 * decayMult, 0, 100);
+  }
+
+  // Warn player about surface exposure
+  if (surfaceVisible && !state.sessionFlags.surfaceExposureWarn) {
+    state.sessionFlags.surfaceExposureWarn = true;
+    pushEntry(state, "terminal", "alert", `${destroyer.label} has visual contact — we are on the surface. Dive!`);
+  }
+
+  // AI state transitions (simplified: search → investigate → track → attack)
+  if (destroyer.alertLevel < 25) {
+    destroyer.aiState = "search";
+  } else if (destroyer.alertLevel < 55) {
+    destroyer.aiState = "investigate";
+  } else if (destroyer.detectionConfidence >= 60) {
+    destroyer.aiState = "attack";
+  } else {
+    destroyer.aiState = "track";
+  }
+
+  // Depth charge dropping
+  if (
+    destroyer.aiState === "attack" &&
+    destroyer.firingCooldown === 0 &&
+    destroyer.lastKnownPlayerX !== null &&
+    destroyer.lastKnownPlayerY !== null
+  ) {
+    destroyer.firingCooldown = 35; // slower than sub torpedoes
+
+    // Drop depth charges at estimated player position
+    const targetDepth = state.player.depth;
+    const targetDI = depthIndex(targetDepth);
+    const confidence = destroyer.detectionConfidence;
+
+    // Number of charges based on confidence
+    const count = confidence > 80 ? 5 : confidence > 50 ? 3 : 1;
+
+    const rng = createRng(state.tick * 7 + destroyer.x * 31);
+    for (let i = 0; i < count; i++) {
+      const spread = (count > 1 ? 12 : 0);
+      const dc: DepthCharge = {
+        id: `dc-${state.tick}-${destroyer.id}-${i}`,
+        x: destroyer.lastKnownPlayerX + (rng() - 0.5) * spread,
+        y: destroyer.lastKnownPlayerY + (rng() - 0.5) * spread,
+        targetDepth,
+        currentDepthIndex: 0, // starts at surface
+        ticksToDetonate: 2 + targetDI * 8, // ~8 ticks per depth band
+        exploded: false,
+      };
+      state.depthCharges.push(dc);
+    }
+
+    if (!state.sessionFlags[`dcWarned-${destroyer.id}`]) {
+      state.sessionFlags[`dcWarned-${destroyer.id}`] = true;
+      pushEntry(state, "terminal", "alert", `${destroyer.label} dropping depth charges. Change depth NOW.`);
+    }
+    setCue(state, "depth-charge");
+
+    // Network alert
+    state.networkAlertLevel = clamp(state.networkAlertLevel + 15, 0, 100);
+  }
+}
+
+// ─── Eldritch enemy AI ──────────────────────────────────────────────────────
+
+function updateEchoHunterAI(state: GameState, contact: Contact, dist: number) {
+  // Echo-hunter only moves when the player pings
+  // Between pings: stationary, invisible
+  // On ping: teleports closer, becomes visible for 6 ticks
+
+  if (contact.revealedTicks > 0) {
+    contact.revealedTicks -= 0; // don't auto-decay, we manage visibility manually
+  }
+
+  if (state.recentPing > 0 && state.recentPing <= 1) {
+    // Ping just happened — teleport closer
+    const bearingToPlayer = bearingFrom(contact, state.player);
+    const teleportDist = 20 + Math.random() * 10;
+    const newDist = Math.max(5, dist - teleportDist);
+    const radians = (bearingToPlayer * Math.PI) / 180;
+    contact.x = contact.x + Math.cos(radians) * (dist - newDist);
+    contact.y = contact.y + Math.sin(radians) * (dist - newDist);
+    contact.revealedTicks = 6; // visible for 6 ticks after ping
+
+    if (!state.sessionFlags.echoHunterWarn) {
+      state.sessionFlags.echoHunterWarn = true;
+      pushEntry(state, "terminal", "mystery", "Contact appeared on ping return. It wasn't there before. It's closer now.");
+    }
+  }
+
+  // Strike when close
+  const currentDist = distanceTo(contact, state.player);
+  if (currentDist < 12 && contact.alive) {
+    damagePlayer(state, 20, "Something struck the hull. It came from where we pinged.", "consumed");
+    contact.firingCooldown = 40; // don't strike again immediately
+  }
+}
+
+function updateMimicAI(state: GameState, contact: Contact) {
+  // Mimic: appears as submarine or boat on radar
+  // Torpedo passes through → reveals true form, teleports, adds corruption
+  // Cannot be killed — must be avoided
+
+  // Mimic disguise: it uses the submarine glyph until revealed
+  if (!state.sessionFlags[`mimic-revealed-${contact.id}`]) {
+    // Still disguised — behave like a normal submarine visually
+    contact.heading = wrapAngle(contact.heading + 0.8);
+  } else {
+    // Revealed — drift slowly
+    contact.heading = wrapAngle(contact.heading + 0.3);
+  }
+}
+
+function updateDepthWormAI(state: GameState, contact: Contact, dist: number) {
+  // Depth-worm: exists at all depths simultaneously
+  // Slow but relentless pursuit, high corruption aura
+  // Can be killed with 3 torpedo hits (hp=3)
+
+  // Always turn toward player (slow)
+  const bearingToPlayer = bearingFrom(contact, state.player);
+  contact.heading = wrapAngle(contact.heading + relativeBearing(contact.heading, bearingToPlayer) * 0.12);
+
+  // Match player depth (conceptually at all depths)
+  contact.depth = state.player.depth;
+
+  // Corruption aura
+  if (dist < 30) {
+    // Corruption applied per-tick via campaign system, but signal it via session flag
+    if (!state.sessionFlags[`wormNear-${contact.id}`]) {
+      state.sessionFlags[`wormNear-${contact.id}`] = true;
+      pushEntry(state, "terminal", "mystery", "Hull sensors reading impossible. Something is at every depth at once.");
+    }
+    state.player.stress = clamp(state.player.stress + 0.5, 0, 100);
+  }
+
+  // Strike at close range
+  if (dist < 10 && contact.alive && contact.firingCooldown === 0) {
+    contact.firingCooldown = 25;
+    damagePlayer(state, 12, "The worm coiled around the hull. Structural damage.", "consumed");
+  }
+
+  if (contact.firingCooldown > 0) contact.firingCooldown -= 1;
+}
+
+function updateChoirAI(state: GameState, contact: Contact, dist: number) {
+  // The Choir: 4 contacts sharing a health pool
+  // Killing one makes remaining faster + higher corruption aura
+  // All choir members coordinate
+
+  const choirMembers = state.contacts.filter((c) => c.type === "the-choir" && c.alive);
+  const deadCount = state.contacts.filter((c) => c.type === "the-choir" && !c.alive).length;
+
+  // Speed increases as members die
+  contact.speed = 0.8 + deadCount * 0.3;
+
+  // Turn toward player
+  const bearingToPlayer = bearingFrom(contact, state.player);
+  const turnRate = 0.15 + deadCount * 0.05;
+  contact.heading = wrapAngle(contact.heading + relativeBearing(contact.heading, bearingToPlayer) * turnRate);
+
+  // Corruption aura (increases with fewer members)
+  if (dist < 40) {
+    state.player.stress = clamp(state.player.stress + 0.8 + deadCount * 0.3, 0, 100);
+  }
+
+  // Harmonic attack
+  if (dist < 15 && contact.firingCooldown === 0 && choirMembers.length > 0) {
+    contact.firingCooldown = 20 - deadCount * 3;
+    damagePlayer(state, 8 + deadCount * 2, "The Choir harmonized. The hull resonated.", "consumed");
+  }
+
+  if (contact.firingCooldown > 0) contact.firingCooldown -= 1;
+
+  // First sighting narration
+  if (!state.sessionFlags.choirSighted && dist < 50) {
+    state.sessionFlags.choirSighted = true;
+    pushEntry(state, "terminal", "mystery",
+      "Four contacts. Moving in formation. They're singing something the sonar can almost parse.");
+    setCue(state, "monster");
+  }
+}
+
+function resolveDepthCharges(state: GameState) {
+  const DEPTH_ORDER_LEN = DEPTH_ORDER.length;
+
+  for (const dc of state.depthCharges) {
+    if (dc.exploded) continue;
+
+    dc.ticksToDetonate -= 1;
+
+    // Advance depth
+    const targetDI = depthIndex(dc.targetDepth);
+    if (dc.ticksToDetonate > 0) {
+      dc.currentDepthIndex = Math.min(
+        targetDI,
+        Math.floor((1 - dc.ticksToDetonate / (2 + targetDI * 8)) * DEPTH_ORDER_LEN),
+      );
+    }
+
+    if (dc.ticksToDetonate <= 0) {
+      dc.exploded = true;
+      dc.currentDepthIndex = targetDI;
+
+      // Calculate damage
+      const dist = Math.hypot(dc.x - state.player.x, dc.y - state.player.y);
+      const playerDI = depthIndex(state.player.depth);
+      const depthDelta = Math.abs(playerDI - targetDI);
+
+      if (dist < 15 && depthDelta === 0) {
+        damagePlayer(state, 15, "Direct depth charge hit. Hull breached.", "destroyed");
+      } else if (dist < 15 && depthDelta === 1) {
+        damagePlayer(state, 8, "Depth charge detonation nearby. Shockwave damage.", "destroyed");
+      } else if (dist < 25 && depthDelta <= 1) {
+        damagePlayer(state, 4, "Depth charge concussion. Minor hull stress.", "destroyed");
+        state.player.stress = clamp(state.player.stress + 15, 0, 100);
+      } else if (dist < 35) {
+        // Near miss — stress only
+        state.player.stress = clamp(state.player.stress + 8, 0, 100);
+      }
+    }
+  }
+
+  // Clean up exploded charges
+  state.depthCharges = state.depthCharges.filter((dc) => !dc.exploded);
+}
+
 function updateBoatDetection(state: GameState, boat: Contact) {
   if (!boat.seenByPeriscope) return;
 
@@ -639,6 +1204,7 @@ function updateMonsterStage(state: GameState, monster: Contact, dist: number) {
       state.sessionFlags.firstMonsterSuspicion = true;
       addLoreUnlock(state, "monster-note");
       pushEntry(state, "terminal", "mystery", "Something has turned our direction. Reduce noise — it tracks vibration.");
+      maybeAddEventReaction(state, "first-monster");
     }
     if (newStage === "approaching" && !state.sessionFlags.monsterApproaching) {
       state.sessionFlags.monsterApproaching = true;
@@ -686,9 +1252,10 @@ function applyPing(state: GameState) {
     return;
   }
 
-  // Battery affects effective ping range
+  // Depth-dependent sonar effectiveness + battery factor
   const batteryFactor = state.player.battery < 25 ? 0.65 : state.player.battery < 50 ? 0.82 : 1.0;
-  const effectiveRange = PING_RANGE * batteryFactor;
+  const depthFactor = DEPTH_PING_MULT[state.player.depth];
+  const effectiveRange = PING_RANGE * batteryFactor * depthFactor * state.loadoutMods.sonarRangeMultiplier;
 
   state.pingCooldown = 14;
   state.pingFlash = 6;
@@ -701,13 +1268,19 @@ function applyPing(state: GameState) {
 
     const distance = distanceTo(state.player, contact);
     const depthDelta = Math.abs(depthIndex(state.player.depth) - depthIndex(contact.depth));
+    const acrossThermo = crossesThermocline(state.player.depth, contact.depth);
+
+    // Can detect at same depth or adjacent, but thermocline degrades reveal duration
     if (distance <= effectiveRange && depthDelta <= 1 && contact.type !== "boat") {
-      contact.revealedTicks = contact.type === "monster" ? 4 : 10;
+      const baseTicks = contact.type === "monster" ? 4 : 10;
+      // Thermocline cuts reveal time in half
+      contact.revealedTicks = acrossThermo ? Math.ceil(baseTicks * 0.5) : baseTicks;
     }
   }
 
-  const rangeNote = batteryFactor < 1.0 ? " Low battery is degrading sonar range." : "";
-  pushEntry(state, "terminal", "info", `Sonar ping away. The dark now knows our name a little better.${rangeNote}`);
+  const rangeNote = batteryFactor < 1.0 ? " Low battery degrading range." : "";
+  const depthNote = depthFactor < 0.9 ? ` ${state.player.depth === "surface" ? "Surface noise" : "Pressure distortion"} degrading sonar — ${Math.round(depthFactor * 100)}% effectiveness.` : "";
+  pushEntry(state, "terminal", "info", `Sonar ping away.${depthNote}${rangeNote}`);
   setCue(state, "ping");
 }
 
@@ -715,7 +1288,7 @@ function cycleTarget(state: GameState) {
   const candidates = state.contacts
     .filter((contact) => contact.alive)
     .map((contact) => ({ contact, snapshot: getContactSnapshot(state, contact) }))
-    .filter(({ contact, snapshot }) => snapshot.visible && contact.type !== "monster" && contact.type !== "obstacle")
+    .filter(({ contact, snapshot }) => snapshot.visible && contact.type !== "monster" && contact.type !== "obstacle" && contact.type !== "decoy")
     .sort((left, right) => left.snapshot.distance - right.snapshot.distance);
 
   if (candidates.length === 0) {
@@ -782,9 +1355,22 @@ function updateLock(state: GameState) {
 }
 
 function damagePlayer(state: GameState, amount: number, cause: string, ending?: EndingType) {
-  state.player.hull = clamp(state.player.hull - amount, 0, 100);
+  const effectiveAmount = amount * state.loadoutMods.damageMultiplier;
+  state.player.hull = clamp(state.player.hull - effectiveAmount, 0, 100);
   pushEntry(state, "terminal", "alert", cause);
   setCue(state, "damage");
+
+  // Behavior tracking
+  maybeAddEventReaction(state, "first-damage");
+  if (state.player.hull < 15 && !state.sessionFlags["near-death-tracked"]) {
+    state.sessionFlags["near-death-tracked"] = true;
+    state.behaviorProfile.nearDeathCount++;
+    maybeAddEventReaction(state, "near-death");
+  }
+
+  // Track warning
+  state.behaviorProfile.lastWarningTick = state.tick;
+  state.behaviorProfile.lastWarningHeeded = false;
 
   if (state.player.hull <= 0 && ending) {
     finishMission(state, "failed", ending);
@@ -810,6 +1396,8 @@ function maybeAddNarration(state: GameState) {
   if (state.player.battery < 35 && !state.sessionFlags.lowBattery) {
     state.sessionFlags.lowBattery = true;
     pushEntry(state, "terminal", "warning", "Battery below thirty-five. Sonar range and lock rate are degrading.");
+    state.behaviorProfile.lastWarningTick = state.tick;
+    state.behaviorProfile.lastWarningHeeded = false;
   }
 
   if (state.player.battery < 20 && !state.sessionFlags.criticalBattery) {
@@ -923,6 +1511,47 @@ function resolveDepletion(state: GameState) {
   }
 }
 
+function deployDecoy(state: GameState) {
+  if (state.decoyCount <= 0) {
+    pushEntry(state, "terminal", "warning", "No decoys remaining.");
+    return;
+  }
+
+  state.decoyCount -= 1;
+
+  // Place decoy at player's current position
+  const decoyId = `decoy-${state.tick}`;
+  const decoy: Contact = {
+    id: decoyId,
+    type: "decoy",
+    label: "Decoy",
+    x: state.player.x,
+    y: state.player.y,
+    heading: state.player.heading,
+    speed: 0,
+    depth: state.player.depth,
+    alive: true,
+    hp: 1,
+    behavior: "drift",
+    revealedTicks: 30, // lives for 30 ticks
+    seenByPeriscope: false,
+    aiState: "search",
+    alertLevel: 0,
+    lastKnownPlayerX: null,
+    lastKnownPlayerY: null,
+    firingCooldown: 0,
+    detectionConfidence: 0,
+    monsterStage: "dormant",
+    detectionTimer: 0,
+  };
+
+  state.contacts.push(decoy);
+  pushEntry(state, "terminal", "info", `Decoy deployed. ${state.decoyCount} remaining.`);
+
+  // Decoy makes noise to attract enemies
+  state.networkAlertLevel = clamp(state.networkAlertLevel + 8, 0, 100);
+}
+
 function fireTorpedo(state: GameState) {
   if (!state.targetId) {
     pushEntry(state, "terminal", "warning", "No target selected. Torpedoes dislike improvisation.");
@@ -934,8 +1563,14 @@ function fireTorpedo(state: GameState) {
     return;
   }
 
-  if (state.lockProgress < 100) {
-    pushEntry(state, "terminal", "warning", "Lock incomplete. The shot would be optimism, not weaponry.");
+  // Torpedo variant stats
+  const tType = state.loadoutMods.torpedoType;
+  const lockThreshold = tType === "guided" ? 70 : 100;
+  const torpDamage = tType === "heavy" ? 2 : 1;
+  const torpNoise = tType === "heavy" ? 24 : 18;
+
+  if (state.lockProgress < lockThreshold) {
+    pushEntry(state, "terminal", "warning", `Lock incomplete (${Math.round(state.lockProgress)}/${lockThreshold}%). The shot would be optimism, not weaponry.`);
     return;
   }
 
@@ -956,9 +1591,22 @@ function fireTorpedo(state: GameState) {
   }
 
   state.player.torpedoes -= 1;
-  state.player.noise = clamp(state.player.noise + 18, 0, 100);
-  target.hp -= 1;
+  state.player.noise = clamp(state.player.noise + torpNoise, 0, 100);
   setCue(state, "launch");
+
+  // Mimic: torpedo passes through, reveals true form
+  if (target.type === "mimic") {
+    state.sessionFlags[`mimic-revealed-${target.id}`] = true;
+    pushEntry(state, "terminal", "mystery", `Torpedo passed through ${target.label}. It's not real. It never was.`);
+    // Teleport to random position
+    const rng = createRng(state.tick * 13 + target.x * 7);
+    target.x = state.player.x + (rng() - 0.5) * 120;
+    target.y = state.player.y + (rng() - 0.5) * 120;
+    state.player.stress = clamp(state.player.stress + 15, 0, 100);
+    return;
+  }
+
+  target.hp -= torpDamage;
 
   if (target.hp <= 0) {
     target.alive = false;
@@ -969,7 +1617,7 @@ function fireTorpedo(state: GameState) {
       state.objective.subsDestroyed += 1;
     }
 
-    if (target.type === "boat") {
+    if (target.type === "boat" || target.type === "destroyer") {
       state.objective.boatsDestroyed += 1;
       // Sinking the boat quickly (before full detection) reduces network alert
       if (target.detectionTimer < 30) {
@@ -979,6 +1627,8 @@ function fireTorpedo(state: GameState) {
     }
 
     pushEntry(state, "terminal", "info", `${target.label} broken apart. The water closed over the evidence.`);
+    state.behaviorProfile.killCount++;
+    maybeAddEventReaction(state, "first-kill");
     maybeAddNarration(state);
   } else {
     pushEntry(state, "terminal", "warning", `${target.label} damaged but still moving. Finish the conversation.`);
@@ -1000,7 +1650,14 @@ function handleTerminalInput(state: GameState, input: string) {
 
   // Update response memory for anti-repetition cycling
   state.responseMemory[result.ruleId] = (state.responseMemory[result.ruleId] ?? 0) + 1;
-  pushEntry(state, "terminal", result.tone, result.response);
+
+  // Apply ORPHEUS personality transform based on corruption
+  let responseText = result.response;
+  if (state.corruption > 0) {
+    const rng = createRng(state.seed + state.tick * 4391);
+    responseText = transformOrpheusResponse(responseText, state.corruption, state, rng);
+  }
+  pushEntry(state, "terminal", result.tone, responseText);
 
   // Update conversation state
   const conv = state.conversation;
@@ -1022,12 +1679,19 @@ function handleTerminalInput(state: GameState, input: string) {
   switch (result.action.type) {
     case "PING":
       applyPing(state);
+      state.behaviorProfile.pingsIssued++;
       break;
     case "SET_VIEW":
       state.activeView = result.action.view;
       break;
     case "SET_DEPTH":
-      state.player.depth = result.action.depth;
+      if (result.action.depth !== state.player.depth) {
+        applyDepthTransition(state, result.action.depth);
+        // Heeded warning if depth change within 8 ticks
+        if (state.tick - state.behaviorProfile.lastWarningTick <= 8) {
+          state.behaviorProfile.lastWarningHeeded = true;
+        }
+      }
       break;
     case "SET_SPEED":
       state.player.speed = result.action.speed;
@@ -1037,12 +1701,22 @@ function handleTerminalInput(state: GameState, input: string) {
       break;
     case "FIRE":
       fireTorpedo(state);
+      state.behaviorProfile.torpedoesFired++;
       break;
     case "QUIET":
       state.player.quietTicks = 16;
+      state.behaviorProfile.quietCommands++;
+      // Heeded warning if quiet within 8 ticks
+      if (state.tick - state.behaviorProfile.lastWarningTick <= 8) {
+        state.behaviorProfile.lastWarningHeeded = true;
+      }
       break;
     case "SET_SESSION_FLAG":
-      state.sessionFlags[result.action.flag] = true;
+      if (result.action.flag === "__chain_advance__") {
+        advanceChain(state);
+      } else {
+        state.sessionFlags[result.action.flag] = true;
+      }
       break;
     case "UNLOCK_LORE":
       addLoreUnlock(state, result.action.lore);
@@ -1055,8 +1729,123 @@ function stepDepth(current: DepthBand, delta: 1 | -1) {
   return DEPTH_ORDER[clamp(index + delta, 0, DEPTH_ORDER.length - 1)];
 }
 
+function applyDepthTransition(state: GameState, newDepth: DepthBand) {
+  const oldDepth = state.player.depth;
+  state.previousDepth = oldDepth;
+  state.player.depth = newDepth;
+  state.depthTransitionTicks = 0;
+
+  // Depth change creates transient noise — ballast tanks, pressure equalization
+  state.player.noise = clamp(state.player.noise + 12, 0, 100);
+
+  // Terminal feedback per depth band
+  const metres = DEPTH_METRES[newDepth];
+  const goingDeeper = depthIndex(newDepth) > depthIndex(oldDepth);
+
+  if (newDepth === "surface") {
+    pushEntry(state, "terminal", "warning", `Surfacing. ${metres}m. We are exposed — destroyers will see us.`);
+  } else if (newDepth === "periscope") {
+    pushEntry(state, "terminal", "info", `Periscope depth. ${metres}m. Sonar degraded by surface noise.`);
+  } else if (newDepth === "deep") {
+    pushEntry(state, "terminal", "info", `Standard depth. ${metres}m. ${goingDeeper ? "Below the thermocline — surface contacts harder to track." : "Rising above crush depth. Hull pressure normalizing."}`);
+  } else if (newDepth === "abyss") {
+    pushEntry(state, "terminal", "alert", `Crush depth. ${metres}m. Hull under extreme pressure. Battery drain and hull stress increasing.`);
+    setCue(state, "damage");
+  }
+
+  // Crossing the thermocline is audible to nearby enemies
+  if (crossesThermocline(oldDepth, newDepth)) {
+    state.networkAlertLevel = clamp(state.networkAlertLevel + 5, 0, 100);
+    if (!state.sessionFlags.thermoclineNote) {
+      state.sessionFlags.thermoclineNote = true;
+      pushEntry(state, "terminal", "info", "Crossing thermocline layer. Sonar propagation changes across the boundary.");
+    }
+  }
+}
+
 function turnPlayer(state: GameState, delta: number) {
   state.player.heading = wrapAngle(state.player.heading + delta);
+}
+
+// ─── Narrative systems ──────────────────────────────────────────────────────
+
+function maybeAddAmbientNarration(state: GameState) {
+  const rng = createRng(state.seed + state.tick * 7919);
+  const corruption = state.corruption;
+
+  // Ship ambient narratives
+  const ambient = generateShipAmbient(state, corruption, rng);
+  if (ambient) {
+    pushEntry(state, "terminal", ambient.tone, ambient.text);
+    const flag = getAmbientFlag(ambient.text);
+    if (flag) state.sessionFlags[flag] = true;
+  }
+
+  // ORPHEUS behavior commentary (separate timing from ambient)
+  if (state.tick % 80 === 0 && corruption >= 20) {
+    const commentRng = createRng(state.seed + state.tick * 6271);
+    const comment = generateBehaviorCommentary(state.behaviorProfile, corruption, state.tick, commentRng);
+    if (comment) {
+      pushEntry(state, "terminal", "mystery", comment);
+    }
+  }
+}
+
+function updateBehaviorTicks(state: GameState) {
+  if (state.player.speed === "silent") state.behaviorProfile.ticksAtSilent++;
+  if (state.player.speed === "flank") state.behaviorProfile.ticksAtFlank++;
+
+  // Check if warning was ignored (8 ticks after warning, no heeding action)
+  const bp = state.behaviorProfile;
+  if (
+    bp.lastWarningTick >= 0 &&
+    !bp.lastWarningHeeded &&
+    state.tick - bp.lastWarningTick === 9
+  ) {
+    bp.warningsIgnored++;
+    bp.lastWarningHeeded = true; // stop counting this warning
+  }
+}
+
+function maybeAddEventReaction(state: GameState, eventType: string) {
+  const flag = `reaction-${eventType}`;
+  if (state.sessionFlags[flag]) return;
+  state.sessionFlags[flag] = true;
+
+  const rng = createRng(state.seed + state.tick * 3571);
+  const reaction = generateEventReaction(eventType, state, state.corruption, rng);
+  if (reaction) {
+    pushEntry(state, "captain", "mystery", reaction);
+  }
+}
+
+function advanceChain(state: GameState) {
+  // Find the active chain and advance its step flag
+  for (const chain of CONVERSATION_CHAINS) {
+    if (!state.sessionFlags[`${chain.id}-started`]) continue;
+    // Find current step
+    for (let step = chain.steps.length - 1; step >= 1; step--) {
+      if (state.sessionFlags[`${chain.id}-${step}`]) {
+        const next = step + 1;
+        if (next < chain.steps.length) {
+          state.sessionFlags[`${chain.id}-${next}`] = true;
+          // Unlock lore if this step has one
+          const chainStep = chain.steps[next];
+          if (chainStep.loreUnlock) {
+            addLoreUnlock(state, chainStep.loreUnlock);
+          }
+        }
+        return;
+      }
+    }
+    // Currently at step 0, advance to step 1
+    state.sessionFlags[`${chain.id}-1`] = true;
+    const chainStep = chain.steps[1];
+    if (chainStep?.loreUnlock) {
+      addLoreUnlock(state, chainStep.loreUnlock);
+    }
+    return;
+  }
 }
 
 export function gameReducer(state: GameState, action: GameAction): GameState {
@@ -1090,8 +1879,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       updateResources(next);
       applyPassiveSightings(next);
       updateLock(next);
+      resolveDepthCharges(next);
       resolveHazards(next);
       maybeAddNarration(next);
+      maybeAddAmbientNarration(next);
+      updateBehaviorTicks(next);
       resolveVictory(next);
       resolveDepletion(next);
       return next;
@@ -1101,11 +1893,17 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     case "SET_SPEED":
       next.player.speed = action.speed;
       return next;
-    case "STEP_DEPTH":
-      next.player.depth = stepDepth(next.player.depth, action.delta);
+    case "STEP_DEPTH": {
+      const newDepth = stepDepth(next.player.depth, action.delta);
+      if (newDepth !== next.player.depth) {
+        applyDepthTransition(next, newDepth);
+      }
       return next;
+    }
     case "SET_DEPTH":
-      next.player.depth = action.depth;
+      if (action.depth !== next.player.depth) {
+        applyDepthTransition(next, action.depth);
+      }
       return next;
     case "SET_VIEW":
       next.activeView = action.view;
@@ -1122,6 +1920,9 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return next;
     case "FIRE":
       fireTorpedo(next);
+      return next;
+    case "DEPLOY_DECOY":
+      deployDecoy(next);
       return next;
     case "TERMINAL_INPUT":
       handleTerminalInput(next, action.input);
@@ -1167,7 +1968,22 @@ export function renderRadar(state: GameState, cols = 43, rows = 21): string {
     return [sx, sy];
   };
 
-  // ── Range rings + sweep — single pass over all cells ──────────────────────
+  // ── Heading-up inverse projection: screen cell → world coords ─────────────
+  // Forward: screenAngle = bearing - heading - 90°, i.e. rotation by -(heading + 90°)
+  // Inverse: rotate screen offsets by +(heading + 90°) back to world
+  const headingRad = (state.player.heading * Math.PI) / 180;
+  const invCos = -Math.sin(headingRad); // cos(heading + PI/2)
+  const invSin = Math.cos(headingRad);  // sin(heading + PI/2)
+  const screenToWorld = (sx: number, sy: number): [number, number] => {
+    const screenDx = (sx - cx) * worldScale;
+    const screenDy = (sy - cy) * ASPECT * worldScale;
+    return [
+      state.player.x + screenDx * invCos - screenDy * invSin,
+      state.player.y + screenDx * invSin + screenDy * invCos,
+    ];
+  };
+
+  // ── Range rings + sweep + terrain — single pass over all cells ───────────
   const ringCellRadii = [PING_RANGE * 0.33, PING_RANGE * 0.66, PING_RANGE].map(
     (r) => r / worldScale,
   );
@@ -1183,6 +1999,18 @@ export function renderRadar(state: GameState, cols = 43, rows = 21): string {
       const r = Math.hypot(dx, dy);
 
       if (r > maxR + 0.6) continue;
+
+      // ── Terrain walls — only render the edge outline ──────────────────
+      const [wx, wy] = screenToWorld(x, y);
+      const sd = terrainSDF(wx, wy, state.player.depth);
+      if (sd > 0 && sd < worldScale * 3) {
+        // Near the wall edge — draw outline
+        grid[y][x] = sd < worldScale * 1.2 ? "▓" : "░";
+        continue;
+      } else if (sd >= worldScale * 3) {
+        // Deep inside rock — leave dark
+        continue;
+      }
 
       // Range rings
       for (let i = 0; i < ringCellRadii.length; i += 1) {
@@ -1260,269 +2088,237 @@ export function renderRadar(state: GameState, cols = 43, rows = 21): string {
   // ── Player marker ──────────────────────────────────────────────────────────
   grid[cy][cx] = "+";
 
-  // ── Contact glyphs ─────────────────────────────────────────────────────────
+  // ── Contact shapes — multi-cell ASCII art silhouettes ───────────────────────
+  // Body cells only overwrite background chars (space, range rings, sweep marks)
+  const isRadarBg = (ch: string) => " .:`',·".includes(ch);
+  const stampBody = (offsets: [number, number, string][], cx0: number, cy0: number) => {
+    for (const [dx, dy, ch] of offsets) {
+      const x = cx0 + dx, y = cy0 + dy;
+      if (x >= 0 && x < cols && y >= 0 && y < rows && isRadarBg(grid[y][x])) {
+        grid[y][x] = ch;
+      }
+    }
+  };
+
+  // ── Shape definitions ─────────────────────────────────────────────────────
+  // Each shape: [dx, dy, char][] offsets from contact center position.
+  // Uses Unicode block chars (█▄▀▌▐▓░) to create filled silhouettes.
+
+  // Submarine — pointed cigar hull (top-down)
+  //  ▄█▄
+  // <▌s▐>
+  //  ▀█▀
+  const SHAPE_SUB: [number, number, string][] = [
+    [-1,-1,"▄"],[0,-1,"█"],[1,-1,"▄"],
+    [-2,0,"<"],[-1,0,"▌"],[1,0,"▐"],[2,0,">"],
+    [-1,1,"▀"],[0,1,"█"],[1,1,"▀"],
+  ];
+
+  // Destroyer — wide armored warship hull
+  //  ▄███▄
+  // <█▌D▐█>
+  //  ▀███▀
+  const SHAPE_DEST: [number, number, string][] = [
+    [-2,-1,"▄"],[-1,-1,"█"],[0,-1,"█"],[1,-1,"█"],[2,-1,"▄"],
+    [-3,0,"<"],[-2,0,"█"],[-1,0,"▌"],[1,0,"▐"],[2,0,"█"],[3,0,">"],
+    [-2,1,"▀"],[-1,1,"█"],[0,1,"█"],[1,1,"█"],[2,1,"▀"],
+  ];
+
+  // Boat — round bulky merchant hull (no pointed bow)
+  //  ▄███▄
+  //  █▌b▐█
+  //  ▀███▀
+  const SHAPE_BOAT: [number, number, string][] = [
+    [-2,-1,"▄"],[-1,-1,"█"],[0,-1,"█"],[1,-1,"█"],[2,-1,"▄"],
+    [-2,0,"█"],[-1,0,"▌"],[1,0,"▐"],[2,0,"█"],
+    [-2,1,"▀"],[-1,1,"█"],[0,1,"█"],[1,1,"█"],[2,1,"▀"],
+  ];
+
+  // Monster (dormant) — faint ethereal wisps
+  //  .·.
+  // ·.~.·
+  //  .·.
+  const SHAPE_MON_DORMANT: [number, number, string][] = [
+    [-1,-1,"."],[0,-1,"·"],[1,-1,"."],
+    [-2,0,"·"],[-1,0,"."],[1,0,"."],[2,0,"·"],
+    [-1,1,"."],[0,1,"·"],[1,1,"."],
+  ];
+
+  // Monster (approaching) — solidifying dark mass
+  //  ▄▓▓▓▄
+  //  ▓▌?▐▓
+  //  ▀▓▓▓▀
+  const SHAPE_MON_APPROACH: [number, number, string][] = [
+    [-2,-1,"▄"],[-1,-1,"▓"],[0,-1,"▓"],[1,-1,"▓"],[2,-1,"▄"],
+    [-2,0,"▓"],[-1,0,"▌"],[1,0,"▐"],[2,0,"▓"],
+    [-2,1,"▀"],[-1,1,"▓"],[0,1,"▓"],[1,1,"▓"],[2,1,"▀"],
+  ];
+
+  // Monster (striking) — massive amorphous blob
+  //  ▓█████▓
+  //  ██▌!▐██
+  //  ▓█████▓
+  const SHAPE_MON_STRIKE: [number, number, string][] = [
+    [-3,-1,"▓"],[-2,-1,"█"],[-1,-1,"█"],[0,-1,"█"],[1,-1,"█"],[2,-1,"█"],[3,-1,"▓"],
+    [-3,0,"█"],[-2,0,"█"],[-1,0,"▌"],[1,0,"▐"],[2,0,"█"],[3,0,"█"],
+    [-3,1,"▓"],[-2,1,"█"],[-1,1,"█"],[0,1,"█"],[1,1,"█"],[2,1,"█"],[3,1,"▓"],
+  ];
+
+  // Obstacle — rocky formation with density gradient
+  //  ░▓█▓░
+  //  ▓███▓
+  //  ░▓█▓░
+  const SHAPE_OBSTACLE: [number, number, string][] = [
+    [-2,-1,"░"],[-1,-1,"▓"],[0,-1,"█"],[1,-1,"▓"],[2,-1,"░"],
+    [-2,0,"▓"],[-1,0,"█"],[1,0,"█"],[2,0,"▓"],
+    [-2,1,"░"],[-1,1,"▓"],[0,1,"█"],[1,1,"▓"],[2,1,"░"],
+  ];
+
+  // Echo-hunter — stealthy predator, jaws closing inward
+  //  ▄█▄
+  // >▌H▐<
+  //  ▀█▀
+  const SHAPE_ECHO: [number, number, string][] = [
+    [-1,-1,"▄"],[0,-1,"█"],[1,-1,"▄"],
+    [-2,0,">"],[-1,0,"▌"],[1,0,"▐"],[2,0,"<"],
+    [-1,1,"▀"],[0,1,"█"],[1,1,"▀"],
+  ];
+
+  // Mimic (revealed) — uncertain flickering form
+  //  ▄▓▄
+  // (▌?▐)
+  //  ▀▓▀
+  const SHAPE_MIMIC: [number, number, string][] = [
+    [-1,-1,"▄"],[0,-1,"▓"],[1,-1,"▄"],
+    [-2,0,"("],[-1,0,"▌"],[1,0,"▐"],[2,0,")"],
+    [-1,1,"▀"],[0,1,"▓"],[1,1,"▀"],
+  ];
+
+  // Depth-worm — long segmented creature
+  //  ▄▄█▄▄
+  // ≈█▌W▐█≈
+  //  ▀▀█▀▀
+  const SHAPE_WORM: [number, number, string][] = [
+    [-2,-1,"▄"],[-1,-1,"▄"],[0,-1,"█"],[1,-1,"▄"],[2,-1,"▄"],
+    [-3,0,"≈"],[-2,0,"█"],[-1,0,"▌"],[1,0,"▐"],[2,0,"█"],[3,0,"≈"],
+    [-2,1,"▀"],[-1,1,"▀"],[0,1,"█"],[1,1,"▀"],[2,1,"▀"],
+  ];
+
+  // The-choir — harmonic ethereal presence
+  // ~▄▓▄~
+  //  ▓▌C▐▓
+  // ~▀▓▀~
+  const SHAPE_CHOIR: [number, number, string][] = [
+    [-2,-1,"~"],[-1,-1,"▄"],[0,-1,"▓"],[1,-1,"▄"],[2,-1,"~"],
+    [-2,0,"▓"],[-1,0,"▌"],[1,0,"▐"],[2,0,"▓"],
+    [-2,1,"~"],[-1,1,"▀"],[0,1,"▓"],[1,1,"▀"],[2,1,"~"],
+  ];
+
+  // Decoy — small spherical object
+  //  ▄
+  // (*)
+  //  ▀
+  const SHAPE_DECOY: [number, number, string][] = [
+    [0,-1,"▄"],
+    [-1,0,"("],[1,0,")"],
+    [0,1,"▀"],
+  ];
+
+  // Target lock (complete) — bold box frame
+  // ╔═══╗
+  // ║ @ ║
+  // ╚═══╝
+  const SHAPE_TARGET_LOCK: [number, number, string][] = [
+    [-2,-1,"╔"],[-1,-1,"═"],[0,-1,"═"],[1,-1,"═"],[2,-1,"╗"],
+    [-2,0,"║"],[2,0,"║"],
+    [-2,1,"╚"],[-1,1,"═"],[0,1,"═"],[1,1,"═"],[2,1,"╝"],
+  ];
+
+  // Target tracking — thin box frame
+  // ┌───┐
+  // │ & │
+  // └───┘
+  const SHAPE_TARGET_TRACK: [number, number, string][] = [
+    [-2,-1,"┌"],[-1,-1,"─"],[0,-1,"─"],[1,-1,"─"],[2,-1,"┐"],
+    [-2,0,"│"],[2,0,"│"],
+    [-2,1,"└"],[-1,1,"─"],[0,1,"─"],[1,1,"─"],[2,1,"┘"],
+  ];
+
   for (const contact of state.contacts) {
     const snapshot = getContactSnapshot(state, contact);
     if (!contact.alive) continue;
-    if (contact.type === "boat") continue; // boats only in periscope view
-
     const fadedEcho = contact.revealedTicks > 0 && contact.revealedTicks < 4;
     const monsterClose = contact.type === "monster" && snapshot.distance < 25;
-    if (!snapshot.visible && !fadedEcho && !monsterClose) continue;
+    const surfaceVisible = (contact.type === "boat" || contact.type === "destroyer") &&
+      (contact.revealedTicks > 0 || contact.seenByPeriscope);
+    const echoHunterVisible = contact.type === "echo-hunter" && contact.revealedTicks > 0;
+    const depthWormVisible = contact.type === "depth-worm";
+    const choirVisible = contact.type === "the-choir" && snapshot.distance < 60;
+    const mimicVisible = contact.type === "mimic" && (contact.revealedTicks > 0 || snapshot.visible);
+    const decoyVisible = contact.type === "decoy" && contact.alive;
+    if (!snapshot.visible && !fadedEcho && !monsterClose && !surfaceVisible &&
+        !echoHunterVisible && !depthWormVisible && !choirVisible && !mimicVisible && !decoyVisible) continue;
 
-    // Clamp to ring edge if beyond PING_RANGE
     const plotDist = Math.min(snapshot.distance, PING_RANGE * 0.98);
     const [sx, sy] = toScreen(snapshot.relativeBearing, plotDist);
     if (sx < 0 || sx >= cols || sy < 0 || sy >= rows) continue;
 
-    let glyph: string;
+    let center: string;
+    let body: [number, number, string][];
+
     if (contact.id === state.targetId) {
-      glyph = state.lockProgress >= 100 ? "@" : "&";
+      center = state.lockProgress >= 100 ? "@" : "&";
+      body = state.lockProgress >= 100 ? SHAPE_TARGET_LOCK : SHAPE_TARGET_TRACK;
     } else if (contact.type === "submarine") {
       const ai = contact.aiState;
-      glyph = ai === "attack" ? "E" : ai === "firing-solution" ? "!" : ai === "track" ? "S" : "s";
+      center = ai === "attack" ? "E" : ai === "firing-solution" ? "!" : ai === "track" ? "S" : "s";
+      body = SHAPE_SUB;
+    } else if (contact.type === "destroyer") {
+      center = contact.aiState === "attack" ? "D" : "d";
+      body = SHAPE_DEST;
+    } else if (contact.type === "boat") {
+      center = "b";
+      body = SHAPE_BOAT;
     } else if (contact.type === "monster") {
       const stage = contact.monsterStage;
-      glyph = stage === "striking" ? "!" : stage === "approaching" ? "?" : "~";
+      if (stage === "striking") { center = "!"; body = SHAPE_MON_STRIKE; }
+      else if (stage === "approaching") { center = "?"; body = SHAPE_MON_APPROACH; }
+      else { center = "~"; body = SHAPE_MON_DORMANT; }
+    } else if (contact.type === "echo-hunter") {
+      if (contact.revealedTicks <= 0) { center = " "; body = []; }
+      else { center = "H"; body = SHAPE_ECHO; }
+    } else if (contact.type === "mimic") {
+      if (state.sessionFlags[`mimic-revealed-${contact.id}`]) {
+        center = "?"; body = SHAPE_MIMIC;
+      } else {
+        center = "s"; body = SHAPE_SUB;
+      }
+    } else if (contact.type === "depth-worm") {
+      center = "W"; body = SHAPE_WORM;
+    } else if (contact.type === "the-choir") {
+      center = "C"; body = SHAPE_CHOIR;
+    } else if (contact.type === "decoy") {
+      if (contact.revealedTicks <= 0) { center = " "; body = []; }
+      else { center = "*"; body = SHAPE_DECOY; }
     } else {
-      glyph = "#"; // obstacle
+      center = "#"; body = SHAPE_OBSTACLE;
     }
 
-    grid[sy][sx] = glyph;
+    // Stamp body first (background only), then center (always overwrites)
+    stampBody(body, sx, sy);
+    grid[sy][sx] = center;
 
-    // Fading echo dots around decaying contacts
+    // Fading echo — ring of dots around decaying shape
     if (fadedEcho && !snapshot.visible) {
-      setCell(sx - 1, sy, "·");
-      setCell(sx + 1, sy, "·");
+      const maxDx = body.reduce((m, [dx]) => Math.max(m, Math.abs(dx)), 1);
+      for (let dy = -1; dy <= 1; dy++) {
+        setCell(sx - maxDx - 1, sy + dy, "·");
+        setCell(sx + maxDx + 1, sy + dy, "·");
+      }
+      setCell(sx, sy - 2, "·");
+      setCell(sx, sy + 2, "·");
     }
   }
-
-  return grid.map((row) => row.join("")).join("\n");
-}
-
-// ─── Periscope rendering ───────────────────────────────────────────────────────
-
-export function renderPeriscope(state: GameState, cols = 61, rows = 25): string {
-  const cx = Math.floor(cols / 2);
-  const cy = Math.floor(rows / 2);
-
-  const grid: string[][] = Array.from({ length: rows }, () => Array(cols).fill(" "));
-
-  const setCell = (x: number, y: number, ch: string) => {
-    if (x >= 0 && x < cols && y >= 0 && y < rows) grid[y][x] = ch;
-  };
-
-  const playerDepthM = DEPTH_METRES[state.player.depth];
-  const canSeeHorizon = state.player.depth === "surface" || state.player.depth === "periscope";
-
-  // ── Horizon row — slightly below centre so more ocean is visible ────────────
-  const horizonY = state.player.depth === "surface" ? cy - 2 : cy + 1;
-
-  // ─────────────────────────────────────────────────────────────────────────────
-  if (!canSeeHorizon) {
-    // Submerged: green-black water columns, no sky
-    for (let y = 0; y < rows; y += 1) {
-      for (let x = 0; x < cols; x += 1) {
-        const wave = ((x * 0.73 + state.tick * 0.4 + y * 1.9) % 11 + 11) % 11;
-        grid[y][x] = wave < 1.5 ? "~" : wave < 2.5 ? "-" : " ";
-      }
-    }
-    // Centred message
-    const msg = "[ RAISE TO PERISCOPE DEPTH ]";
-    const start = Math.max(0, Math.floor((cols - msg.length) / 2));
-    msg.split("").forEach((ch, i) => setCell(start + i, cy, ch));
-  } else {
-    // ── Sky ──────────────────────────────────────────────────────────────────
-    for (let y = 0; y < horizonY; y += 1) {
-      for (let x = 0; x < cols; x += 1) {
-        // World bearing for this screen column (rotates with player heading)
-        const worldBrg =
-          (state.player.heading + ((x - cx) / cx) * (SCOPE_H_FOV / 2) + 3600) % 360;
-        const bInt = Math.round(worldBrg * 4) & 0xffff;
-        const hash = ((bInt * 46337 + y * 7919 + state.seed * 0x9e3779b9) >>> 0) % 1000;
-        if (hash < 18) {
-          // Star — twinkle slowly
-          const period = 3 + (hash % 6);
-          const phase = (hash % 3);
-          const on = (Math.floor(state.tick / period) + phase) % 3 !== 0;
-          if (on) grid[y][x] = hash < 4 ? "*" : ".";
-        }
-      }
-    }
-
-    // Moon — world-fixed position based on seed
-    const moonAbsBrg = (state.seed * 137 + 45) % 360;
-    const moonRelBrg =
-      ((moonAbsBrg - state.player.heading + 360) % 360 + 180) % 360 - 180;
-    if (Math.abs(moonRelBrg) < SCOPE_H_FOV / 2 - 8) {
-      const moonX = Math.round(cx + (moonRelBrg / (SCOPE_H_FOV / 2)) * cx);
-      const moonTopY = Math.max(1, Math.round(horizonY * 0.22));
-      const moonGlyph = [" .--.", "/ **\\", "\\--/"];
-      moonGlyph.forEach((line, row) =>
-        line.split("").forEach((ch, col) => {
-          if (ch !== " ") setCell(moonX - 2 + col, moonTopY + row, ch);
-        }),
-      );
-    }
-
-    // ── Horizon line — animated swell ─────────────────────────────────────────
-    for (let x = 0; x < cols; x += 1) {
-      const swell = Math.round(Math.sin((x * 0.18 + state.tick * 0.35) * Math.PI) * 0.6);
-      const hy = clamp(horizonY + swell, 0, rows - 1);
-      grid[hy][x] = x % 3 === 0 ? "~" : "_";
-    }
-
-    // ── Water surface (rows just below horizon) ───────────────────────────────
-    for (let y = horizonY + 1; y < Math.min(horizonY + 6, rows); y += 1) {
-      const depth = y - horizonY;
-      for (let x = 0; x < cols; x += 1) {
-        const wave = ((x * 0.71 + state.tick * 0.45 - depth * 1.7) % 9 + 9) % 9;
-        const threshold = Math.max(0, 4.2 - depth * 0.95);
-        if (wave < threshold) grid[y][x] = depth === 1 ? "~" : depth <= 3 ? "·" : " ";
-      }
-    }
-
-    // ── Crosshair ─────────────────────────────────────────────────────────────
-    for (let x = 0; x < cols; x += 1) {
-      if (Math.abs(x - cx) > 10) {
-        const cur = grid[cy][x];
-        if (cur === " " || cur === "·" || cur === "~") grid[cy][x] = "-";
-      }
-    }
-    for (let y = 0; y < rows; y += 1) {
-      if (Math.abs(y - cy) > 4) {
-        const cur = grid[y][cx];
-        if (cur === " " || cur === "·") grid[y][cx] = "|";
-      }
-    }
-    setCell(cx, cy, "+");
-
-    // ── Bearing scale along top row ───────────────────────────────────────────
-    // Tick every 15° within the 120° FOV
-    for (let relBrg = -60; relBrg <= 60; relBrg += 15) {
-      const sx = Math.round(cx + (relBrg / 60) * cx);
-      const absBrg = (state.player.heading + relBrg + 360) % 360;
-      const label = String(Math.round(absBrg)).padStart(3, "0");
-      setCell(sx, 0, "|");
-      if (sx >= 1 && sx + 1 < cols) {
-        label.split("").forEach((ch, i) => setCell(sx - 1 + i, 1, ch));
-      }
-    }
-
-    // ── 3-D contact projection ────────────────────────────────────────────────
-    for (const contact of state.contacts) {
-      if (!contact.alive) continue;
-
-      const snapshot = getContactSnapshot(state, contact);
-
-      // Convert relativeBearing to a signed value (−180 … +180)
-      const relBrg =
-        snapshot.relativeBearing > 180
-          ? snapshot.relativeBearing - 360
-          : snapshot.relativeBearing;
-
-      // Outside horizontal FOV — skip
-      if (Math.abs(relBrg) > SCOPE_H_FOV / 2) continue;
-
-      const contactDepthM = DEPTH_METRES[contact.depth];
-      // Positive dz → contact is shallower (higher in view)
-      const dz = contactDepthM - playerDepthM;
-      const elevDeg =
-        (Math.atan2(dz, Math.max(snapshot.distance, 0.1)) * 180) / Math.PI;
-
-      // Screen position
-      const sx = Math.round(cx + (relBrg / (SCOPE_H_FOV / 2)) * cx);
-      const sy = Math.round(horizonY - (elevDeg / (SCOPE_V_FOV / 2)) * (rows / 2));
-
-      if (contact.type === "boat") {
-        if (!snapshot.visible && !contact.seenByPeriscope) continue;
-        // Boats on the water surface — always draw at/above horizon
-        const drawY = clamp(Math.min(sy, horizonY - 1), 2, horizonY - 1);
-        const isTarget = contact.id === state.targetId;
-        const isClose = snapshot.distance < 35;
-
-        if (isTarget) {
-          ["/^^\\", "\\__/"].forEach((line, row) =>
-            line.split("").forEach((ch, col) => setCell(sx - 2 + col, drawY + row, ch)),
-          );
-        } else if (isClose) {
-          ["[~~]", "\\__/"].forEach((line, row) =>
-            line.split("").forEach((ch, col) => setCell(sx - 2 + col, drawY + row, ch)),
-          );
-        } else {
-          ["/~\\", "\\_/"].forEach((line, row) =>
-            line.split("").forEach((ch, col) => setCell(sx - 1 + col, drawY + row, ch)),
-          );
-        }
-      } else if (contact.type === "submarine") {
-        // Subs only show in periscope if they happen to be at periscope/surface depth
-        if (!snapshot.visible) continue;
-        if (Math.abs(elevDeg) > SCOPE_V_FOV / 2) continue;
-        if (sy < 0 || sy >= rows) continue;
-        const glyph =
-          contact.id === state.targetId
-            ? "&"
-            : contact.aiState === "attack"
-              ? "E"
-              : "S";
-        setCell(sx, sy, glyph);
-      } else if (contact.type === "monster") {
-        const stage = contact.monsterStage;
-        if (stage === "dormant") continue;
-
-        // Monster disturbs the water; the closer/more advanced, the more prominent
-        const disturbSX = clamp(sx, 3, cols - 4);
-        const dist = snapshot.distance;
-
-        if (stage === "striking" && dist < 30) {
-          // Full surface breach
-          const by = horizonY - 1;
-          ["~~/\\~~", " /||\\  ", " |  |  "].forEach((line, row) =>
-            line
-              .split("")
-              .forEach((ch, col) => { if (ch !== " ") setCell(disturbSX - 3 + col, by + row, ch); }),
-          );
-        } else if ((stage === "approaching" || stage === "striking") && dist < 55) {
-          const wobble = Math.round(Math.sin(state.tick * 0.22) * 1.5);
-          const dy2 = clamp(horizonY + 1 + wobble, horizonY + 1, rows - 1);
-          ["~~", "/~"].forEach((line, row) =>
-            line.split("").forEach((ch, col) => setCell(disturbSX + col, dy2 + row, ch)),
-          );
-        } else if (stage === "stalking" && dist < 70) {
-          const ry = clamp(horizonY + 1, 0, rows - 1);
-          setCell(disturbSX, ry, "~");
-          setCell(disturbSX + 1, ry, "~");
-        }
-      } else if (contact.type === "obstacle") {
-        if (contact.depth !== "surface" && contact.depth !== "periscope") continue;
-        if (!snapshot.visible) continue;
-        if (sy < 0 || sy >= rows) continue;
-        setCell(sx, clamp(sy, 2, horizonY - 1), "#");
-      }
-    }
-
-    // ── Extraction zone marker ────────────────────────────────────────────────
-    if (state.phase === "extraction") {
-      const edx = state.objective.extraction.x - state.player.x;
-      const edy = state.objective.extraction.y - state.player.y;
-      const extrBrg = (Math.atan2(edy, edx) * 180) / Math.PI;
-      const extrRelBrg =
-        ((extrBrg - state.player.heading + 360) % 360 + 180) % 360 - 180;
-      if (Math.abs(extrRelBrg) <= SCOPE_H_FOV / 2) {
-        const esx = Math.round(cx + (extrRelBrg / (SCOPE_H_FOV / 2)) * cx);
-        setCell(esx, horizonY - 1, "^");
-        setCell(esx - 1, horizonY - 2, "[");
-        setCell(esx, horizonY - 2, "E");
-        setCell(esx + 1, horizonY - 2, "]");
-      }
-    }
-  }
-
-  // ── Status line (last row) ────────────────────────────────────────────────
-  const hdg = String(Math.round(state.player.heading)).padStart(3, "0");
-  const statusLine = `HDG ${hdg}  ${state.player.depth.toUpperCase()}  NOI ${Math.round(state.player.noise)}`;
-  const statusStart = Math.max(0, Math.floor((cols - statusLine.length) / 2));
-  statusLine.split("").forEach((ch, i) => setCell(statusStart + i, rows - 1, ch));
 
   return grid.map((row) => row.join("")).join("\n");
 }
@@ -1623,8 +2419,7 @@ export function summarizeTarget(state: GameState) {
 
 // ─── Debug map rendering ────────────────────────────────────────────────────────
 // Top-down 2D view of the entire world. All contacts shown regardless of depth.
-// Symbols: @ player, S submarine, B boat, M monster, # obstacle, X extraction
-// Depth suffix appended as a trailing char: s=surface p=periscope d=deep a=abyss
+// Multi-cell silhouettes using block chars (█▄▀▌▐▓░). Depth suffix after shape.
 
 export function renderDebugMap(state: GameState, cols = 72, rows = 36): string {
   const WORLD = WORLD_LIMIT; // ±180 units
@@ -1642,43 +2437,136 @@ export function renderDebugMap(state: GameState, cols = 72, rows = 36): string {
     if (sx >= 0 && sx < cols && sy >= 0 && sy < rows) grid[sy][sx] = ch;
   };
 
+  // Terrain walls — only render edges, leave deep rock as empty
+  for (let sy = 0; sy < rows; sy++) {
+    for (let sx = 0; sx < cols; sx++) {
+      const wx = (sx - cx) * scaleX;
+      const wy = (sy - cy) * scaleY;
+      const sd = terrainSDF(wx, wy, state.player.depth);
+      if (sd > 0 && sd < scaleX * 3) {
+        grid[sy][sx] = sd < scaleX * 1.2 ? "▓" : "░";
+      }
+    }
+  }
+
   // Border box
   for (let x = 0; x < cols; x++) { grid[0][x] = "-"; grid[rows - 1][x] = "-"; }
   for (let y = 0; y < rows; y++) { grid[y][0] = "|"; grid[y][cols - 1] = "|"; }
   grid[0][0] = "+"; grid[0][cols - 1] = "+"; grid[rows - 1][0] = "+"; grid[rows - 1][cols - 1] = "+";
 
-  // Grid lines at ±90 units (halfway to edge)
-  const halfX = Math.round(cx + 90 / scaleX);
-  const halfXN = Math.round(cx - 90 / scaleX);
-  const halfY = Math.round(cy + 90 / scaleY);
-  const halfYN = Math.round(cy - 90 / scaleY);
-  for (let x = 1; x < cols - 1; x++) {
-    if (grid[halfY][x] === " ") grid[halfY][x] = "·";
-    if (grid[halfYN][x] === " ") grid[halfYN][x] = "·";
-  }
-  for (let y = 1; y < rows - 1; y++) {
-    if (grid[y][halfX] === " ") grid[y][halfX] = "·";
-    if (grid[y][halfXN] === " ") grid[y][halfXN] = "·";
-  }
-
   const depthChar: Record<DepthBand, string> = { surface: "s", periscope: "p", deep: "d", abyss: "a" };
+  const isMapBg = (ch: string) => ch === " ";
+  const stampMapBody = (offsets: [number, number, string][], cx0: number, cy0: number) => {
+    for (const [dx, dy, ch] of offsets) {
+      const x = cx0 + dx, y = cy0 + dy;
+      if (x >= 1 && x < cols - 1 && y >= 1 && y < rows - 1 && isMapBg(grid[y][x])) {
+        grid[y][x] = ch;
+      }
+    }
+  };
 
-  // Contacts
+  // Contacts — multi-cell silhouettes (same shapes as radar + depth label)
   for (const c of state.contacts) {
     if (!c.alive) continue;
-    let sym: string;
-    if (c.type === "submarine") sym = c.aiState === "attack" ? "E" : "S";
-    else if (c.type === "boat") sym = "B";
-    else if (c.type === "monster") sym = c.monsterStage === "dormant" ? "m" : "M";
-    else sym = "#"; // obstacle
-    setCell(c.x, c.y, sym + depthChar[c.depth]);
-    // For 2-char contacts shift one left so both chars fit
     const sx = Math.round(cx + c.x / scaleX);
     const sy = Math.round(cy + c.y / scaleY);
-    if (sx >= 0 && sx + 1 < cols && sy >= 0 && sy < rows) {
-      grid[sy][sx] = sym;
-      grid[sy][sx + 1] = depthChar[c.depth];
+    if (sx < 1 || sx >= cols - 1 || sy < 1 || sy >= rows - 1) continue;
+
+    const dp = depthChar[c.depth];
+    let center: string;
+    let body: [number, number, string][];
+
+    //  ▄█▄         ▄███▄        ▄███▄
+    // <▌S▐> dp    <█▌D▐█> dp    █▌b▐█   dp    etc.
+    //  ▀█▀         ▀███▀        ▀███▀
+    if (c.type === "submarine") {
+      center = c.aiState === "attack" ? "E" : "S";
+      body = [
+        [-1,-1,"▄"],[0,-1,"█"],[1,-1,"▄"],
+        [-2,0,"<"],[-1,0,"▌"],[1,0,"▐"],[2,0,">"],[4,0,dp],
+        [-1,1,"▀"],[0,1,"█"],[1,1,"▀"],
+      ];
+    } else if (c.type === "destroyer") {
+      center = "D";
+      body = [
+        [-2,-1,"▄"],[-1,-1,"█"],[0,-1,"█"],[1,-1,"█"],[2,-1,"▄"],
+        [-3,0,"<"],[-2,0,"█"],[-1,0,"▌"],[1,0,"▐"],[2,0,"█"],[3,0,">"],[5,0,dp],
+        [-2,1,"▀"],[-1,1,"█"],[0,1,"█"],[1,1,"█"],[2,1,"▀"],
+      ];
+    } else if (c.type === "boat") {
+      center = "B";
+      body = [
+        [-2,-1,"▄"],[-1,-1,"█"],[0,-1,"█"],[1,-1,"█"],[2,-1,"▄"],
+        [-2,0,"█"],[-1,0,"▌"],[1,0,"▐"],[2,0,"█"],[4,0,dp],
+        [-2,1,"▀"],[-1,1,"█"],[0,1,"█"],[1,1,"█"],[2,1,"▀"],
+      ];
+    } else if (c.type === "monster") {
+      center = c.monsterStage === "dormant" ? "m" : "M";
+      if (c.monsterStage === "striking") {
+        body = [
+          [-3,-1,"▓"],[-2,-1,"█"],[-1,-1,"█"],[0,-1,"█"],[1,-1,"█"],[2,-1,"█"],[3,-1,"▓"],
+          [-3,0,"█"],[-2,0,"█"],[-1,0,"▌"],[1,0,"▐"],[2,0,"█"],[3,0,"█"],[5,0,dp],
+          [-3,1,"▓"],[-2,1,"█"],[-1,1,"█"],[0,1,"█"],[1,1,"█"],[2,1,"█"],[3,1,"▓"],
+        ];
+      } else if (c.monsterStage === "approaching") {
+        body = [
+          [-2,-1,"▄"],[-1,-1,"▓"],[0,-1,"▓"],[1,-1,"▓"],[2,-1,"▄"],
+          [-2,0,"▓"],[-1,0,"▌"],[1,0,"▐"],[2,0,"▓"],[4,0,dp],
+          [-2,1,"▀"],[-1,1,"▓"],[0,1,"▓"],[1,1,"▓"],[2,1,"▀"],
+        ];
+      } else {
+        body = [
+          [-1,-1,"."],[0,-1,"·"],[1,-1,"."],
+          [-2,0,"·"],[-1,0,"."],[1,0,"."],[2,0,"·"],[4,0,dp],
+          [-1,1,"."],[0,1,"·"],[1,1,"."],
+        ];
+      }
+    } else if (c.type === "echo-hunter") {
+      center = "H";
+      body = [
+        [-1,-1,"▄"],[0,-1,"█"],[1,-1,"▄"],
+        [-2,0,">"],[-1,0,"▌"],[1,0,"▐"],[2,0,"<"],[4,0,dp],
+        [-1,1,"▀"],[0,1,"█"],[1,1,"▀"],
+      ];
+    } else if (c.type === "mimic") {
+      center = "?";
+      body = [
+        [-1,-1,"▄"],[0,-1,"▓"],[1,-1,"▄"],
+        [-2,0,"("],[-1,0,"▌"],[1,0,"▐"],[2,0,")"],[4,0,dp],
+        [-1,1,"▀"],[0,1,"▓"],[1,1,"▀"],
+      ];
+    } else if (c.type === "depth-worm") {
+      center = "W";
+      body = [
+        [-2,-1,"▄"],[-1,-1,"▄"],[0,-1,"█"],[1,-1,"▄"],[2,-1,"▄"],
+        [-3,0,"≈"],[-2,0,"█"],[-1,0,"▌"],[1,0,"▐"],[2,0,"█"],[3,0,"≈"],[5,0,dp],
+        [-2,1,"▀"],[-1,1,"▀"],[0,1,"█"],[1,1,"▀"],[2,1,"▀"],
+      ];
+    } else if (c.type === "the-choir") {
+      center = "C";
+      body = [
+        [-2,-1,"~"],[-1,-1,"▄"],[0,-1,"▓"],[1,-1,"▄"],[2,-1,"~"],
+        [-2,0,"▓"],[-1,0,"▌"],[1,0,"▐"],[2,0,"▓"],[4,0,dp],
+        [-2,1,"~"],[-1,1,"▀"],[0,1,"▓"],[1,1,"▀"],[2,1,"~"],
+      ];
+    } else if (c.type === "decoy") {
+      center = "*";
+      body = [
+        [0,-1,"▄"],
+        [-1,0,"("],[1,0,")"],[3,0,dp],
+        [0,1,"▀"],
+      ];
+    } else {
+      center = "#";
+      body = [
+        [-2,-1,"░"],[-1,-1,"▓"],[0,-1,"█"],[1,-1,"▓"],[2,-1,"░"],
+        [-2,0,"▓"],[-1,0,"█"],[1,0,"█"],[2,0,"▓"],
+        [-2,1,"░"],[-1,1,"▓"],[0,1,"█"],[1,1,"▓"],[2,1,"░"],
+      ];
     }
+
+    stampMapBody(body, sx, sy);
+    grid[sy][sx] = center;
   }
 
   // Extraction point
@@ -1704,7 +2592,7 @@ export function renderDebugMap(state: GameState, cols = 72, rows = 36): string {
 
   // Legend line at bottom
   const depthLabel = state.player.depth.toUpperCase().padEnd(9);
-  const legend = `@ YOU  Ss Bb Mm #obs Xext  pos(${state.player.x.toFixed(0)},${state.player.y.toFixed(0)}) ${depthLabel} hdg${Math.round(state.player.heading)}`;
+  const legend = `@ YOU  <▌S▐> █▌b▐█ <█▌D▐█> ▓▌M▐▓ >▌H▐< ≈█▌W▐█≈  pos(${state.player.x.toFixed(0)},${state.player.y.toFixed(0)}) ${depthLabel} hdg${Math.round(state.player.heading)}`;
   const legendStart = 2;
   legend.slice(0, cols - 4).split("").forEach((ch, i) => {
     if (grid[rows - 1][legendStart + i] === "-") return;

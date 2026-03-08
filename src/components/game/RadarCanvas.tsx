@@ -1,0 +1,825 @@
+"use client";
+
+import { useLayoutEffect, useRef } from "react";
+import type { GameState, Contact } from "@/lib/game/types";
+import {
+  getContactSnapshot,
+  PING_RANGE,
+} from "@/lib/game/engine";
+import { terrainSDF3D } from "@/lib/game/terrain";
+
+// ─── Constants ──────────────────────────────────────────────────────────────────
+
+const SWEEP_DEG_PER_TICK = 7.5;
+const SWEEP_TRAIL_DEG = 32;
+const TICK_MS = 280;
+const SNAP = 2; // pixel grid size — all positions snap to this
+
+// ─── Phosphor palette ───────────────────────────────────────────────────────────
+
+const COL_BG = "#020806";
+const COL_RING = "rgba(0, 255, 60, 0.14)";
+const COL_RING_OUTER = "rgba(0, 255, 60, 0.22)";
+const COL_SWEEP = "rgba(92, 255, 192, 0.45)";
+const COL_GLOW = "rgba(92, 255, 192, 0.5)";
+const COL_CONTACT = "rgba(140, 255, 183, 0.9)";
+const COL_CONTACT_ALERT = "rgba(255, 200, 80, 0.9)";
+const COL_CONTACT_DANGER = "rgba(255, 100, 80, 0.9)";
+const COL_MONSTER = "rgba(180, 120, 255, 0.85)";
+const COL_TERRAIN_WALL = "rgba(0, 255, 60, 0.08)";
+const COL_PING = "rgba(140, 255, 200, 0.7)";
+const COL_PLAYER = "rgba(200, 255, 220, 0.95)";
+const COL_LABEL = "rgba(92, 255, 192, 0.7)";
+const COL_TARGET_LOCK = "rgba(255, 220, 80, 0.9)";
+const COL_TARGET_TRACK = "rgba(255, 220, 80, 0.5)";
+
+// ─── Grid snapping ──────────────────────────────────────────────────────────────
+
+function snap(v: number): number {
+  return Math.round(v / SNAP) * SNAP;
+}
+
+// ─── Silhouette path definitions ────────────────────────────────────────────────
+// Intentionally angular/low-poly — no smooth curves, sharp vertices.
+// Defined in local coords (pixels), centered at (0,0), pointing "up" (heading=0).
+
+type PathDef = number[][]; // array of [x, y] points (closed polygon)
+
+// Submarine — angular cigar with conning tower notch
+const PATH_SUB: PathDef = [
+  [0, -12], [3, -8], [4, -4], [4, 4], [3, 6],
+  [4, 7], [4, 10], [2, 10], [-2, 10], [-4, 10],
+  [-4, 7], [-3, 6], [-4, 4], [-4, -4], [-3, -8],
+];
+const PATH_SUB_TOWER: PathDef = [
+  [-2, -2], [2, -2], [2, 2], [-2, 2],
+];
+
+// Destroyer — wide angular warship
+const PATH_DESTROYER: PathDef = [
+  [0, -16], [4, -12], [6, -6], [7, 0], [7, 6],
+  [6, 10], [4, 14], [0, 16], [-4, 14], [-6, 10],
+  [-7, 6], [-7, 0], [-6, -6], [-4, -12],
+];
+const PATH_DEST_SUPER: PathDef = [
+  [-3, -6], [3, -6], [4, 0], [3, 6], [-3, 6], [-4, 0],
+];
+
+// Boat — blocky rounded hull
+const PATH_BOAT: PathDef = [
+  [0, -10], [4, -8], [6, -4], [7, 0], [6, 6],
+  [4, 10], [0, 10], [-4, 10], [-6, 6], [-7, 0], [-6, -4], [-4, -8],
+];
+const PATH_BOAT_CABIN: PathDef = [
+  [-3, -4], [3, -4], [3, 2], [-3, 2],
+];
+
+// Obstacle — jagged rocky mass
+const PATH_OBSTACLE: PathDef = [
+  [0, -8], [4, -6], [7, -2], [8, 3], [6, 6],
+  [2, 8], [-2, 8], [-6, 6], [-8, 2], [-6, -4], [-2, -8],
+];
+
+// Echo-hunter — angular predator chevron
+const PATH_ECHO: PathDef = [
+  [0, -14], [6, -4], [8, 2], [6, 8], [2, 6],
+  [0, 10], [-2, 6], [-6, 8], [-8, 2], [-6, -4],
+];
+
+// Depth-worm — elongated segmented body (angular zigzag)
+const PATH_WORM: PathDef = [
+  [0, -18], [3, -14], [4, -8], [3, -2], [4, 4],
+  [3, 10], [2, 16], [0, 18], [-2, 16], [-3, 10],
+  [-4, 4], [-3, -2], [-4, -8], [-3, -14],
+];
+
+// The-choir — multi-lobed irregular shape
+const PATH_CHOIR: PathDef = [
+  [0, -10], [4, -8], [8, -2], [6, 2], [8, 6],
+  [4, 10], [0, 8], [-4, 10], [-8, 6], [-6, 2],
+  [-8, -2], [-4, -8],
+];
+
+// Decoy — octagon
+const PATH_DECOY: PathDef = [
+  [3, -4], [4, 0], [3, 4], [0, 5], [-3, 4], [-4, 0], [-3, -4], [0, -5],
+];
+
+// Mimic revealed — wobbly jagged form
+const PATH_MIMIC: PathDef = [
+  [0, -10], [6, -6], [6, 0], [4, 4], [6, 8],
+  [2, 10], [-2, 10], [-6, 8], [-4, 4], [-6, 0], [-6, -6],
+];
+
+// Monster (approaching) — lumpy blob
+const PATH_MON_APPROACH: PathDef = [
+  [0, -10], [4, -8], [8, -2], [6, 4], [4, 8],
+  [0, 10], [-4, 8], [-6, 4], [-8, -2], [-4, -8],
+];
+
+// Monster (striking) — massive irregular blob
+const PATH_MON_STRIKE: PathDef = [
+  [0, -14], [6, -12], [10, -6], [12, 0], [10, 8],
+  [6, 12], [0, 14], [-6, 12], [-10, 8], [-12, 0],
+  [-10, -6], [-6, -12],
+];
+
+// ─── Drawing helpers ────────────────────────────────────────────────────────────
+
+/** Draw a polygon path using lineTo (angular, no curves) */
+function drawPath(ctx: CanvasRenderingContext2D, path: PathDef) {
+  ctx.beginPath();
+  ctx.moveTo(snap(path[0][0]), snap(path[0][1]));
+  for (let i = 1; i < path.length; i++) {
+    ctx.lineTo(snap(path[i][0]), snap(path[i][1]));
+  }
+  ctx.closePath();
+}
+
+/** Draw a dashed circle as line segments (jagged, not smooth) */
+function drawDashedRing(
+  ctx: CanvasRenderingContext2D,
+  cx: number, cy: number, r: number,
+  segments: number, dashRatio: number,
+) {
+  const step = (Math.PI * 2) / segments;
+  for (let i = 0; i < segments; i++) {
+    const a0 = i * step;
+    const a1 = a0 + step * dashRatio;
+    ctx.beginPath();
+    ctx.moveTo(snap(cx + Math.cos(a0) * r), snap(cy + Math.sin(a0) * r));
+    // Use 2-3 line segments per dash (angular approximation, not arc)
+    const subSteps = 3;
+    for (let j = 1; j <= subSteps; j++) {
+      const a = a0 + (a1 - a0) * (j / subSteps);
+      ctx.lineTo(snap(cx + Math.cos(a) * r), snap(cy + Math.sin(a) * r));
+    }
+    ctx.stroke();
+  }
+}
+
+function drawSilhouette(
+  ctx: CanvasRenderingContext2D,
+  path: PathDef,
+  x: number,
+  y: number,
+  rotation: number,
+  fillColor: string,
+  scale: number = 1,
+  extraPaths?: PathDef[],
+  extraColor?: string,
+) {
+  ctx.save();
+  ctx.translate(snap(x), snap(y));
+  ctx.rotate(rotation);
+  ctx.scale(scale, scale);
+
+  ctx.shadowColor = fillColor;
+  ctx.shadowBlur = 6;
+
+  // Fill + hard stroke outline for that jagged CRT look
+  ctx.fillStyle = fillColor;
+  drawPath(ctx, path);
+  ctx.fill();
+  ctx.strokeStyle = fillColor;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  if (extraPaths) {
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = extraColor ?? fillColor;
+    for (const ep of extraPaths) {
+      drawPath(ctx, ep);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawLabel(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  color: string = COL_LABEL,
+) {
+  ctx.save();
+  ctx.font = "bold 9px monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = color;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 3;
+  ctx.fillText(text, snap(x), snap(y));
+  ctx.restore();
+}
+
+// ─── Main component ─────────────────────────────────────────────────────────────
+
+interface RadarCanvasProps {
+  state: GameState;
+  width: number;
+  height: number;
+  corruption: number;
+}
+
+export function RadarCanvas({ state, width, height, corruption }: RadarCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const rafIdRef = useRef<number>(0);
+  const lastTickRef = useRef<number>(-1);
+  const tickTimeRef = useRef<number>(performance.now());
+  const terrainCacheRef = useRef<{
+    canvas: OffscreenCanvas | null;
+    px: number;
+    py: number;
+    heading: number;
+    depth: string;
+    w: number;
+    h: number;
+  }>({ canvas: null, px: NaN, py: NaN, heading: NaN, depth: "", w: 0, h: 0 });
+
+  // Track tick transitions for smooth sweep interpolation
+  if (state.tick !== lastTickRef.current) {
+    lastTickRef.current = state.tick;
+    tickTimeRef.current = performance.now();
+  }
+
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || width < 1 || height < 1) return;
+
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) return;
+
+    // Kill anti-aliasing for that hard pixelated look
+    ctx.imageSmoothingEnabled = false;
+
+    function render() {
+      if (!ctx) return;
+
+      const w = width;
+      const h = height;
+      const cxPx = snap(w / 2);
+      const cyPx = snap(h / 2);
+      const displayR = snap(Math.min(cxPx, cyPx) * 0.88);
+      const worldScale = displayR / PING_RANGE;
+
+      // ── Background ────────────────────────────────────────────────────────
+      ctx.fillStyle = COL_BG;
+      ctx.fillRect(0, 0, w, h);
+
+      // Clip to radar disc (angular polygon approximation — 48 sides)
+      ctx.save();
+      ctx.beginPath();
+      const discSides = 48;
+      for (let i = 0; i <= discSides; i++) {
+        const a = (i / discSides) * Math.PI * 2;
+        const px = snap(cxPx + Math.cos(a) * (displayR + 2));
+        const py = snap(cyPx + Math.sin(a) * (displayR + 2));
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.clip();
+
+      const headingRad = (state.player.heading * Math.PI) / 180;
+
+      // ── Layer 1: Terrain ──────────────────────────────────────────────────
+      renderTerrain(ctx, state, w, h, cxPx, cyPx, displayR, worldScale, headingRad);
+
+      // ── Layer 2: Range rings (dashed segments, not smooth arcs) ──────────
+      ctx.lineWidth = 1;
+      const ringFracs = [0.33, 0.66, 1.0];
+      for (let i = 0; i < ringFracs.length; i++) {
+        const r = snap(ringFracs[i] * displayR);
+        ctx.strokeStyle = i === 2 ? COL_RING_OUTER : COL_RING;
+        drawDashedRing(ctx, cxPx, cyPx, r, 36, 0.6);
+      }
+
+      // ── Layer 3: Sweep line (tick-locked, no free-running interpolation) ─
+      // Use ref-tracked tick timestamp for smooth-but-stable interpolation
+      const now = performance.now();
+      const tickFrac = Math.min(1, (now - tickTimeRef.current) / TICK_MS);
+      const sweepDeg = ((state.tick + tickFrac) * SWEEP_DEG_PER_TICK) % 360;
+      const sweepRad = ((sweepDeg - 90) * Math.PI) / 180;
+
+      // Phosphor trail — 8 fading lines (less than before, coarser)
+      for (let i = 0; i < 8; i++) {
+        const frac = i / 8;
+        const trailDeg = sweepDeg - frac * SWEEP_TRAIL_DEG;
+        const trailRad = ((trailDeg - 90) * Math.PI) / 180;
+        const alpha = 0.22 * (1 - frac);
+        ctx.strokeStyle = `rgba(92, 255, 192, ${alpha})`;
+        ctx.lineWidth = 2 - frac;
+        ctx.beginPath();
+        ctx.moveTo(cxPx, cyPx);
+        ctx.lineTo(
+          snap(cxPx + Math.cos(trailRad) * displayR),
+          snap(cyPx + Math.sin(trailRad) * displayR),
+        );
+        ctx.stroke();
+      }
+
+      // Sweep head
+      ctx.strokeStyle = COL_SWEEP;
+      ctx.lineWidth = 2;
+      ctx.shadowColor = COL_GLOW;
+      ctx.shadowBlur = 4;
+      ctx.beginPath();
+      ctx.moveTo(cxPx, cyPx);
+      ctx.lineTo(
+        snap(cxPx + Math.cos(sweepRad) * displayR),
+        snap(cyPx + Math.sin(sweepRad) * displayR),
+      );
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // ── Layer 4: Ping flash ───────────────────────────────────────────────
+      if (state.pingFlash > 0) {
+        const pingR = snap((state.pingFlash / 8) * displayR);
+        const pingAlpha = state.pingFlash / 8;
+        ctx.strokeStyle = COL_PING;
+        ctx.lineWidth = 2;
+        ctx.shadowColor = COL_PING;
+        ctx.shadowBlur = 10 * pingAlpha;
+        ctx.globalAlpha = pingAlpha;
+        // Dashed ring for ping too
+        drawDashedRing(ctx, cxPx, cyPx, pingR, 24, 0.7);
+        ctx.globalAlpha = 1;
+        ctx.shadowBlur = 0;
+      }
+
+      // ── Layer 5: Low-battery noise ────────────────────────────────────────
+      if (state.player.battery < 30) {
+        const count = state.player.battery < 15 ? 40 : 16;
+        const seed = (state.tick * 7 + state.seed) >>> 0;
+        ctx.fillStyle = "rgba(92, 255, 192, 0.15)";
+        for (let i = 0; i < count; i++) {
+          const nx = ((seed * (i * 2 + 1) * 2654435769) >>> 0) / 4294967296;
+          const ny = ((seed * (i * 2 + 3) * 2246822519) >>> 0) / 4294967296;
+          const px = snap(nx * w);
+          const py = snap(ny * h);
+          if (Math.hypot(px - cxPx, py - cyPx) < displayR) {
+            ctx.fillRect(px, py, SNAP, SNAP);
+          }
+        }
+      }
+
+      // ── Layer 6: Contacts ─────────────────────────────────────────────────
+      renderContacts(ctx, state, cxPx, cyPx, displayR, worldScale);
+
+      // ── Layer 7: Player marker ────────────────────────────────────────────
+      const hdgLen = snap(displayR * 0.18);
+      ctx.strokeStyle = COL_PLAYER;
+      ctx.lineWidth = 2;
+      ctx.shadowColor = COL_PLAYER;
+      ctx.shadowBlur = 3;
+      // Heading line (always points up in heading-up display)
+      ctx.beginPath();
+      ctx.moveTo(cxPx, cyPx);
+      ctx.lineTo(cxPx, cyPx - hdgLen);
+      ctx.stroke();
+      // Arrow tip (angular)
+      ctx.beginPath();
+      ctx.moveTo(cxPx, cyPx - hdgLen);
+      ctx.lineTo(cxPx - 4, cyPx - hdgLen + 8);
+      ctx.lineTo(cxPx + 4, cyPx - hdgLen + 8);
+      ctx.closePath();
+      ctx.fillStyle = COL_PLAYER;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // Crosshair
+      ctx.strokeStyle = COL_PLAYER;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cxPx - 6, cyPx); ctx.lineTo(cxPx - 2, cyPx);
+      ctx.moveTo(cxPx + 2, cyPx); ctx.lineTo(cxPx + 6, cyPx);
+      ctx.moveTo(cxPx, cyPx - 6); ctx.lineTo(cxPx, cyPx - 2);
+      ctx.moveTo(cxPx, cyPx + 2); ctx.lineTo(cxPx, cyPx + 6);
+      ctx.stroke();
+
+      ctx.restore(); // un-clip
+
+      // ── Layer 8: Bearing labels ───────────────────────────────────────────
+      const labels: [number, string][] = [
+        [0, "FWD"], [90, "STB"], [180, "AFT"], [270, "PRT"],
+      ];
+      ctx.font = "bold 9px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = COL_LABEL;
+      ctx.shadowColor = COL_GLOW;
+      ctx.shadowBlur = 2;
+      for (const [relBrg, label] of labels) {
+        const rad = ((relBrg - 90) * Math.PI) / 180;
+        ctx.fillText(
+          label,
+          snap(cxPx + Math.cos(rad) * (displayR + 14)),
+          snap(cyPx + Math.sin(rad) * (displayR + 14)),
+        );
+      }
+      ctx.shadowBlur = 0;
+
+      // ── Disc border (segmented polygon) ───────────────────────────────────
+      ctx.strokeStyle = COL_RING_OUTER;
+      ctx.lineWidth = 1;
+      drawDashedRing(ctx, cxPx, cyPx, displayR, 48, 0.8);
+
+      // ── Scanline overlay (horizontal lines for CRT feel) ──────────────────
+      ctx.fillStyle = "rgba(0, 0, 0, 0.08)";
+      for (let y = 0; y < h; y += 3) {
+        ctx.fillRect(0, y, w, 1);
+      }
+
+      // ── Layer 9: Corruption ───────────────────────────────────────────────
+      if (corruption > 15) {
+        applyCorruption(ctx, w, h, corruption, state.tick);
+      }
+
+      rafIdRef.current = requestAnimationFrame(render);
+    }
+
+    // ── Terrain rendering (cached, coarse grid) ─────────────────────────────
+    function renderTerrain(
+      ctx: CanvasRenderingContext2D,
+      st: GameState,
+      w: number, h: number,
+      cxPx: number, cyPx: number,
+      displayR: number, wScale: number, headRad: number,
+    ) {
+      const cache = terrainCacheRef.current;
+      const pMoved = Math.hypot(st.player.x - cache.px, st.player.y - cache.py) > 2;
+      const hChanged = Math.abs(st.player.heading - cache.heading) > 2;
+      const sizeChanged = cache.w !== w || cache.h !== h;
+      const depthChanged = cache.depth !== st.player.depth;
+
+      if (!cache.canvas || pMoved || hChanged || sizeChanged || depthChanged) {
+        const offscreen = cache.canvas && !sizeChanged
+          ? cache.canvas
+          : new OffscreenCanvas(w, h);
+        const octx = offscreen.getContext("2d")!;
+        octx.clearRect(0, 0, w, h);
+
+        const invCos = -Math.sin(headRad);
+        const invSin = Math.cos(headRad);
+        const depth = st.player.depth;
+
+        // Coarse grid — step=4 for blocky terrain rendering
+        const step = 4;
+        for (let sy = 0; sy < h; sy += step) {
+          for (let sx = 0; sx < w; sx += step) {
+            const dx = (sx - cxPx) / wScale;
+            const dy = (sy - cyPx) / wScale;
+            if (Math.hypot(dx, dy) > PING_RANGE * 1.05) continue;
+
+            const wx = st.player.x + dx * invCos - dy * invSin;
+            const wy = st.player.y + dx * invSin + dy * invCos;
+            const sd = terrainSDF3D(wx, wy, depth);
+
+            if (sd > 0) {
+              if (sd < 6) {
+                const edgeAlpha = Math.max(0, 1 - sd / 6) * 0.4;
+                octx.fillStyle = `rgba(0, 255, 60, ${edgeAlpha.toFixed(2)})`;
+              } else if (sd < 18) {
+                octx.fillStyle = COL_TERRAIN_WALL;
+              } else {
+                octx.fillStyle = "rgba(0, 255, 60, 0.02)";
+              }
+              octx.fillRect(sx, sy, step, step);
+            }
+          }
+        }
+
+        terrainCacheRef.current = {
+          canvas: offscreen, px: st.player.x, py: st.player.y,
+          heading: st.player.heading, depth, w, h,
+        };
+      }
+
+      ctx.drawImage(terrainCacheRef.current.canvas!, 0, 0);
+    }
+
+    // ── Contact rendering ───────────────────────────────────────────────────
+    function renderContacts(
+      ctx: CanvasRenderingContext2D,
+      st: GameState,
+      cxPx: number, cyPx: number,
+      displayR: number, wScale: number,
+    ) {
+      for (const contact of st.contacts) {
+        if (!contact.alive) continue;
+
+        const snapshot = getContactSnapshot(st, contact);
+        const fadedEcho = contact.revealedTicks > 0 && contact.revealedTicks < 4;
+        const monsterClose = contact.type === "monster" && snapshot.distance < 25;
+        const surfaceVisible = (contact.type === "boat" || contact.type === "destroyer") &&
+          (contact.revealedTicks > 0 || contact.seenByPeriscope);
+        const echoHunterVisible = contact.type === "echo-hunter" && contact.revealedTicks > 0;
+        const depthWormVisible = contact.type === "depth-worm";
+        const choirVisible = contact.type === "the-choir" && snapshot.distance < 60;
+        const mimicVisible = contact.type === "mimic" && (contact.revealedTicks > 0 || snapshot.visible);
+        const decoyVisible = contact.type === "decoy" && contact.alive;
+
+        if (!snapshot.visible && !fadedEcho && !monsterClose && !surfaceVisible &&
+          !echoHunterVisible && !depthWormVisible && !choirVisible && !mimicVisible && !decoyVisible) continue;
+
+        const plotDist = Math.min(snapshot.distance, PING_RANGE * 0.98);
+        const relBrgRad = ((snapshot.relativeBearing - 90) * Math.PI) / 180;
+        const screenR = plotDist * wScale;
+        const sx = snap(cxPx + Math.cos(relBrgRad) * screenR);
+        const sy = snap(cyPx + Math.sin(relBrgRad) * screenR);
+
+        const contactHeadingRad = ((contact.heading - st.player.heading) * Math.PI) / 180;
+
+        // Fading echo — angular ring of dots
+        if (fadedEcho && !snapshot.visible) {
+          const echoAlpha = 0.15 * (1 - contact.revealedTicks / 4);
+          ctx.fillStyle = `rgba(92, 255, 192, ${echoAlpha})`;
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2;
+            ctx.fillRect(snap(sx + Math.cos(a) * 10), snap(sy + Math.sin(a) * 10), SNAP, SNAP);
+          }
+          continue;
+        }
+
+        drawContactSilhouette(ctx, contact, st, sx, sy, contactHeadingRad);
+
+        if (contact.id === st.targetId) {
+          drawTargetBrackets(ctx, sx, sy, st.lockProgress, st.tick);
+        }
+      }
+    }
+
+    function drawContactSilhouette(
+      ctx: CanvasRenderingContext2D,
+      contact: Contact,
+      st: GameState,
+      x: number, y: number,
+      headingRad: number,
+    ) {
+      switch (contact.type) {
+        case "submarine": {
+          const col = contact.aiState === "attack" || contact.aiState === "firing-solution"
+            ? COL_CONTACT_DANGER : contact.aiState === "track" ? COL_CONTACT_ALERT : COL_CONTACT;
+          const label = contact.aiState === "attack" ? "E" : contact.aiState === "firing-solution" ? "!" : contact.aiState === "track" ? "S" : "s";
+          drawSilhouette(ctx, PATH_SUB, x, y, headingRad, col, 1, [PATH_SUB_TOWER], brighten(col, 0.3));
+          drawLabel(ctx, label, x, y + 16, col);
+          break;
+        }
+        case "destroyer": {
+          const col = contact.aiState === "attack" ? COL_CONTACT_DANGER : COL_CONTACT_ALERT;
+          drawSilhouette(ctx, PATH_DESTROYER, x, y, headingRad, col, 1, [PATH_DEST_SUPER], brighten(col, 0.2));
+          drawLabel(ctx, "DD", x, y + 20, col);
+          break;
+        }
+        case "boat": {
+          drawSilhouette(ctx, PATH_BOAT, x, y, headingRad, COL_CONTACT, 1, [PATH_BOAT_CABIN], brighten(COL_CONTACT, 0.3));
+          drawLabel(ctx, "MV", x, y + 16, COL_CONTACT);
+          break;
+        }
+        case "monster": {
+          const stage = contact.monsterStage;
+          if (stage === "dormant" || stage === "stalking") {
+            // Faint angular dots
+            ctx.save();
+            ctx.globalAlpha = 0.25 + 0.15 * Math.sin(st.tick * 0.12);
+            ctx.fillStyle = "rgba(180, 120, 255, 0.5)";
+            for (let i = 0; i < 5; i++) {
+              const a = (i / 5) * Math.PI * 2 + st.tick * 0.03;
+              const r = 4 + 3 * Math.sin(st.tick * 0.08 + i);
+              ctx.fillRect(snap(x + Math.cos(a) * r), snap(y + Math.sin(a) * r), SNAP, SNAP);
+            }
+            ctx.restore();
+          } else if (stage === "approaching") {
+            const pulse = 1 + 0.1 * Math.sin(st.tick * 0.3);
+            drawSilhouette(ctx, PATH_MON_APPROACH, x, y, st.tick * 0.02, COL_MONSTER, pulse);
+            drawLabel(ctx, "?", x, y, COL_MONSTER);
+          } else {
+            const pulse = 1 + 0.12 * Math.sin(st.tick * 0.5);
+            const strikeCol = `rgba(220, 80, 255, ${(0.7 + 0.2 * Math.sin(st.tick * 0.4)).toFixed(2)})`;
+            drawSilhouette(ctx, PATH_MON_STRIKE, x, y, st.tick * 0.04, strikeCol, pulse);
+            drawLabel(ctx, "!", x, y, "rgba(255, 100, 100, 0.95)");
+          }
+          break;
+        }
+        case "echo-hunter": {
+          if (contact.revealedTicks <= 0) break;
+          const alpha = Math.min(1, contact.revealedTicks / 3);
+          const col = `rgba(140, 255, 183, ${(alpha * 0.85).toFixed(2)})`;
+          drawSilhouette(ctx, PATH_ECHO, x, y, headingRad, col);
+          drawLabel(ctx, "EH", x, y + 14, col);
+          break;
+        }
+        case "mimic": {
+          const revealed = st.sessionFlags[`mimic-revealed-${contact.id}`];
+          if (revealed) {
+            const flicker = 0.5 + 0.4 * Math.sin(st.tick * 0.6);
+            const col = `rgba(255, 180, 80, ${flicker.toFixed(2)})`;
+            drawSilhouette(ctx, PATH_MIMIC, x, y, headingRad + Math.sin(st.tick * 0.15) * 0.2, col);
+            drawLabel(ctx, "??", x, y + 14, col);
+          } else {
+            drawSilhouette(ctx, PATH_SUB, x, y, headingRad, COL_CONTACT, 1, [PATH_SUB_TOWER], brighten(COL_CONTACT, 0.3));
+            drawLabel(ctx, "s", x, y + 16, COL_CONTACT);
+          }
+          break;
+        }
+        case "depth-worm": {
+          const undulate = Math.sin(st.tick * 0.2) * 0.15;
+          drawSilhouette(ctx, PATH_WORM, x, y, headingRad + undulate, COL_MONSTER);
+          // Segment tick marks
+          ctx.save();
+          ctx.translate(snap(x), snap(y));
+          ctx.rotate(headingRad + undulate);
+          ctx.strokeStyle = brighten(COL_MONSTER, 0.3);
+          ctx.lineWidth = 1;
+          for (let seg = -14; seg <= 14; seg += 4) {
+            ctx.beginPath();
+            ctx.moveTo(-3, snap(seg));
+            ctx.lineTo(3, snap(seg));
+            ctx.stroke();
+          }
+          ctx.restore();
+          drawLabel(ctx, "WM", x, y + 22, COL_MONSTER);
+          break;
+        }
+        case "the-choir": {
+          const beat = 1 + 0.08 * Math.sin(st.tick * 0.35);
+          const choirCol = `rgba(160, 140, 255, ${(0.6 + 0.2 * Math.sin(st.tick * 0.25)).toFixed(2)})`;
+          drawSilhouette(ctx, PATH_CHOIR, x, y, st.tick * 0.015, choirCol, beat);
+          // Angular inner rings (hexagons not circles)
+          ctx.save();
+          ctx.strokeStyle = `rgba(200, 180, 255, ${(0.3 + 0.2 * Math.sin(st.tick * 0.4)).toFixed(2)})`;
+          ctx.lineWidth = 1;
+          for (let r = 3; r <= 8; r += 3) {
+            ctx.beginPath();
+            for (let i = 0; i <= 6; i++) {
+              const a = (i / 6) * Math.PI * 2;
+              const px = snap(x + Math.cos(a) * r * beat);
+              const py = snap(y + Math.sin(a) * r * beat);
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+          drawLabel(ctx, "CH", x, y + 14, choirCol);
+          break;
+        }
+        case "decoy": {
+          if (contact.revealedTicks <= 0) break;
+          drawSilhouette(ctx, PATH_DECOY, x, y, 0, COL_CONTACT);
+          drawLabel(ctx, "DEC", x, y + 10, "rgba(0, 255, 60, 0.4)");
+          break;
+        }
+        case "obstacle": {
+          drawSilhouette(ctx, PATH_OBSTACLE, x, y, 0, "rgba(0, 255, 60, 0.2)");
+          // Blocky rocky texture dots
+          ctx.save();
+          ctx.fillStyle = "rgba(0, 255, 60, 0.1)";
+          for (let i = 0; i < 6; i++) {
+            const ox = snap(((i * 7 + 3) % 11) - 5);
+            const oy = snap(((i * 5 + 2) % 9) - 4);
+            ctx.fillRect(x + ox, y + oy, SNAP, SNAP);
+          }
+          ctx.restore();
+          break;
+        }
+      }
+    }
+
+    function drawTargetBrackets(
+      ctx: CanvasRenderingContext2D,
+      x: number, y: number,
+      lockProgress: number, tick: number,
+    ) {
+      const locked = lockProgress >= 100;
+      const col = locked ? COL_TARGET_LOCK : COL_TARGET_TRACK;
+      const size = locked ? 18 : 16;
+      const blink = locked ? (tick % 4 < 2 ? 1 : 0.3) : 1; // tick-based blink, not sin
+      const bracketLen = 8;
+
+      ctx.save();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = locked ? 2 : 1;
+      ctx.globalAlpha = blink;
+      ctx.shadowColor = col;
+      ctx.shadowBlur = locked ? 6 : 3;
+
+      // Four corner brackets (snapped to grid)
+      const s = snap(size);
+      const bl = snap(bracketLen);
+      const corners = [
+        [-s, -s, bl, 0, 0, bl],
+        [s, -s, -bl, 0, 0, bl],
+        [-s, s, bl, 0, 0, -bl],
+        [s, s, -bl, 0, 0, -bl],
+      ];
+      for (const [cx, cy, dx1, dy1, dx2, dy2] of corners) {
+        ctx.beginPath();
+        ctx.moveTo(x + cx + dx1, y + cy + dy1);
+        ctx.lineTo(x + cx, y + cy);
+        ctx.lineTo(x + cx + dx2, y + cy + dy2);
+        ctx.stroke();
+      }
+
+      // Lock progress — angular segments instead of smooth arc
+      if (!locked && lockProgress > 0) {
+        const totalSegs = 12;
+        const filledSegs = Math.ceil((lockProgress / 100) * totalSegs);
+        const progR = s + 4;
+        ctx.lineWidth = 2;
+        for (let i = 0; i < filledSegs; i++) {
+          const a0 = -Math.PI / 2 + (i / totalSegs) * Math.PI * 2;
+          const a1 = -Math.PI / 2 + ((i + 0.7) / totalSegs) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(snap(x + Math.cos(a0) * progR), snap(y + Math.sin(a0) * progR));
+          ctx.lineTo(snap(x + Math.cos(a1) * progR), snap(y + Math.sin(a1) * progR));
+          ctx.stroke();
+        }
+      }
+
+      ctx.restore();
+    }
+
+    // ── Corruption post-processing ──────────────────────────────────────────
+    function applyCorruption(
+      ctx: CanvasRenderingContext2D,
+      w: number, h: number,
+      corr: number, tick: number,
+    ) {
+      if (corr > 30) {
+        const tearCount = Math.floor((corr - 30) / 15);
+        for (let i = 0; i < tearCount; i++) {
+          const ty = snap(((tick * 13 + i * 47) % 1000) / 1000 * h);
+          const shift = snap(((tick * 7 + i * 23) % 20) - 10);
+          const tearH = snap(2 + (i % 3));
+          try {
+            const imgData = ctx.getImageData(0, ty, w, tearH);
+            ctx.putImageData(imgData, shift, ty);
+          } catch { /* ignore OOB */ }
+        }
+      }
+
+      if (corr > 60) {
+        const jitter = snap(Math.floor((corr - 60) / 10));
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = 0.06;
+        ctx.drawImage(canvas!, jitter, 0);
+        ctx.drawImage(canvas!, -jitter, 0);
+        ctx.globalCompositeOperation = "source-over";
+        ctx.globalAlpha = 1;
+      }
+
+      if (corr > 80) {
+        const patches = Math.floor((corr - 80) / 5);
+        for (let i = 0; i < patches; i++) {
+          const px = snap(((tick * 31 + i * 67) % 1000) / 1000 * w);
+          const py = snap(((tick * 53 + i * 89) % 1000) / 1000 * h);
+          const pw = snap(20 + (i % 4) * 10);
+          const ph = snap(10 + (i % 3) * 5);
+          try {
+            const imgData = ctx.getImageData(px, py, pw, ph);
+            const d = imgData.data;
+            for (let j = 0; j < d.length; j += 4) {
+              d[j] = 255 - d[j];
+              d[j + 1] = 255 - d[j + 1];
+              d[j + 2] = 255 - d[j + 2];
+            }
+            ctx.putImageData(imgData, px, py);
+          } catch { /* ignore OOB */ }
+        }
+      }
+    }
+
+    rafIdRef.current = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(rafIdRef.current);
+  }, [width, height, state, corruption]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{
+        width: "100%",
+        height: "100%",
+        display: "block",
+        imageRendering: "pixelated",
+      }}
+    />
+  );
+}
+
+// ─── Utility ──────────────────────────────────────────────────────────────────
+
+function brighten(rgba: string, amount: number): string {
+  const m = rgba.match(/[\d.]+/g);
+  if (!m || m.length < 4) return rgba;
+  const r = Math.min(255, Math.round(Number(m[0]) + 255 * amount));
+  const g = Math.min(255, Math.round(Number(m[1]) + 255 * amount));
+  const b = Math.min(255, Math.round(Number(m[2]) + 255 * amount));
+  const a = Math.min(1, Number(m[3]) + amount * 0.3);
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+}

@@ -8,6 +8,27 @@ import type {
   EntityRef,
   ParsedCommand,
 } from "./types";
+import {
+  generateNarrativeStatus,
+  generateCaptainsLog,
+  generateListenDescription,
+  generateExamineDescription,
+  getChainResponse,
+  CONVERSATION_CHAINS,
+} from "./narrative";
+
+// ─── Seeded RNG helper for responseFactory calls ────────────────────────────
+
+function mkRng(state: GameState): () => number {
+  let v = ((state.seed + state.tick * 2654435761) >>> 0);
+  return () => {
+    v += 0x6d2b79f5;
+    let t = v;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 // ─── Lexicons ──────────────────────────────────────────────────────────────────
 
@@ -31,6 +52,8 @@ const VERB_MAP: Record<string, string> = {
   fire: "fire", launch: "fire", shoot: "fire", attack: "fire",
   // stealth
   quiet: "quiet", silence: "quiet", hide: "quiet", stealth: "quiet", silent: "quiet",
+  // decoy
+  deploy: "deploy", drop: "deploy", release: "deploy",
   // navigation/depth
   deep: "deep", down: "deep",
   up: "up",
@@ -44,6 +67,12 @@ const VERB_MAP: Record<string, string> = {
   tell: "ask",
   what: "question", who: "question", why: "question", how: "question", when: "question",
   are: "question", is: "question",
+  // inner voice / reflection
+  think: "think", reflect: "think", feel: "think", ponder: "think",
+  log: "log", journal: "log", record: "log",
+  // environmental awareness
+  listen: "listen", hear: "listen",
+  examine: "examine", inspect: "examine", study: "examine", investigate: "examine",
 };
 
 /**
@@ -53,7 +82,7 @@ const VERB_MAP: Record<string, string> = {
 const NOUN_MAP: Record<string, string> = {
   // sensors
   radar: "radar", array: "radar",
-  sonar: "radar",
+  sonar: "sonar", waterfall: "sonar",
   periscope: "periscope", scope: "periscope", glass: "periscope",
   // contacts — general
   boat: "boat", ship: "boat", patrol: "boat", vessel: "boat",
@@ -77,6 +106,7 @@ const NOUN_MAP: Record<string, string> = {
   orpheus: "orpheus", terminal: "orpheus", computer: "orpheus", name: "orpheus",
   // weapons
   torpedo: "torpedo", torpedoes: "torpedo", weapon: "torpedo", tube: "torpedo",
+  decoy: "decoy", countermeasure: "decoy", noisemaker: "decoy",
   // target (also acts as follow-up pronoun)
   target: "target", contact: "target",
   // heading
@@ -102,6 +132,7 @@ const NOUN_MAP: Record<string, string> = {
 /** Tokens that signal the player is referencing a recent topic */
 const FOLLOW_UP_TOKENS = new Set([
   "it", "that", "them", "there", "again", "repeat", "more", "same",
+  "continue", "go",
 ]);
 
 /** Words to strip from input before analysis */
@@ -207,7 +238,7 @@ export function parseInput(raw: string, conversation: ConversationState): Parsed
 
   if (verb === "look" && !entity) {
     isAmbiguous = true;
-    ambiguityHint = "Look at what? Try: look radar  or  look periscope";
+    ambiguityHint = "Look at what? Try: look radar  or  look sonar";
   } else if (verb === "go" && !entity && !tokens.some((t) => STOP_WORDS.has(t) || ["quiet", "silent", "deep", "surface"].includes(t))) {
     isAmbiguous = true;
     ambiguityHint = "Go where? Try: go deep  or  go quiet";
@@ -298,6 +329,8 @@ function evaluateConditions(rule: DialogueRule, context: DialogueContext): boole
     );
     if (conditions.hasEnemyFiringSolution !== hasFiringSol) return false;
   }
+  if (conditions.minCorruption !== undefined && state.corruption < conditions.minCorruption) return false;
+  if (conditions.maxCorruption !== undefined && state.corruption > conditions.maxCorruption) return false;
 
   return true;
 }
@@ -415,6 +448,22 @@ export const dialogueRules: DialogueRule[] = [
     action: { type: "QUIET" },
   },
   {
+    id: "action-deploy-decoy",
+    priority: 80,
+    intents: ["action"],
+    verbs: ["deploy"],
+    nouns: ["decoy"],
+    tone: "info",
+    responseFactory: ({ state }) => {
+      if (state.decoyCount <= 0) return ["No decoys remaining. We're on our own."];
+      return [
+        "Decoy away. Let them chase a ghost.",
+        "Acoustic countermeasure deployed. Should buy us some breathing room.",
+      ];
+    },
+    action: { type: "DEPLOY_DECOY" },
+  },
+  {
     id: "action-raise-periscope",
     priority: 80,
     intents: ["action"],
@@ -423,7 +472,7 @@ export const dialogueRules: DialogueRule[] = [
     tone: "info",
     responseFactory: ({ state }) =>
       state.player.depth === "periscope"
-        ? ["Already at periscope depth. Switch to periscope view: look periscope."]
+        ? ["Already at periscope depth. Try: look sonar — for the acoustic waterfall display."]
         : ["Rising to periscope depth. Remember: Pale Fleet monitors the surface. Don't linger."],
     action: { type: "SET_DEPTH", depth: "periscope" },
   },
@@ -445,24 +494,16 @@ export const dialogueRules: DialogueRule[] = [
     action: { type: "SET_VIEW", view: "radar" },
   },
   {
-    id: "action-look-periscope",
+    id: "action-look-sonar",
     priority: 80,
     intents: ["action", "query-topic"],
     verbs: ["look"],
-    nouns: ["periscope"],
+    nouns: ["periscope", "sonar"],
     tone: "info",
-    responseFactory: ({ state }) => {
-      if (state.player.depth !== "periscope") {
-        return ["Not at periscope depth. Raise first: raise periscope."];
-      }
-      const boats = state.contacts.filter((c) => c.type === "boat" && c.alive).length;
-      return [
-        boats > 0
-          ? `Periscope view. ${boats} surface contact${boats > 1 ? "s" : ""} in arc. They may be watching back.`
-          : "Periscope view. Surface appears clear. Don't stay long.",
-      ];
-    },
-    action: { type: "SET_VIEW", view: "periscope" },
+    responseFactory: () => [
+      "Switching to sonar waterfall. Passive acoustic display — all contacts produce sound signatures. Louder contacts show brighter traces.",
+    ],
+    action: { type: "SET_VIEW", view: "waterfall" },
   },
   {
     id: "action-dive",
@@ -613,7 +654,7 @@ export const dialogueRules: DialogueRule[] = [
       const destroyed = state.objective.boatsDestroyed;
       return [
         alive.length > 0
-          ? `${destroyed}/${state.objective.requiredBoats} patrol boats down. Pale Fleet asset still active. Use periscope — boats only visible in that view.`
+          ? `${destroyed}/${state.objective.requiredBoats} patrol boats down. Pale Fleet asset still active. Use sonar waterfall — boats show as loud broadband signatures.`
           : "Pale Fleet asset eliminated. Enemy has no relay in this sector now.",
       ];
     },
@@ -841,10 +882,10 @@ export const dialogueRules: DialogueRule[] = [
     tone: "info",
     responseFactory: ({ state }) => {
       const guides: Record<string, string> = {
-        surface: "Exposed. Radar blind. Pale Fleet can see us. Do not linger.",
-        periscope: "Periscope arc available. Use look periscope. Boats will see the scope if they're close.",
-        deep: "Standard operating depth. Radar functional. The Listeners are thinner here.",
-        abyss: "Maximum depth. Battery and stress drain faster. The Listeners are denser below 200 metres. We are below 200 metres.",
+        surface: "Exposed. Destroyers have visual contact. Sonar at 55% — surface noise drowns everything. Only advantage: stress recovery. Get below.",
+        periscope: "Periscope depth, 12m. Sonar at 78% — wave noise degrades returns. Above the thermocline — deep contacts harder to track. Boats will see the scope if close.",
+        deep: "Standard operating depth, 80m. Below the thermocline — sonar optimal. Surface vessels struggle to detect us here. Best balance of stealth and capability.",
+        abyss: "Crush depth, 250m. Hull taking continuous pressure damage. Sonar at 82% — pressure distortion. Battery drains faster. The Listeners are denser below 200 metres. Rise before the hull fails.",
       };
       return [`Current depth: ${state.player.depth}. ${guides[state.player.depth]}`];
     },
@@ -1425,6 +1466,182 @@ export const dialogueRules: DialogueRule[] = [
   },
 
   // ══════════════════════════════════════════════════════════════════════════════
+  // PRIORITY 61: Narrative status (overrides standard status at corruption 15+)
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  {
+    id: "cmd-status-narrative",
+    priority: 61,
+    intents: ["query-status", "action"],
+    verbs: ["status"],
+    conditions: { minCorruption: 15 },
+    tone: "info",
+    responseFactory: ({ state }) => {
+      const rng = mkRng(state);
+      return [generateNarrativeStatus(state, state.corruption, rng)];
+    },
+  },
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // PRIORITY 35: Conversation chain continuation
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  {
+    id: "chain-continue",
+    priority: 35,
+    keywords: ["go on", "continue", "tell me more", "and then", "keep going", "more"],
+    tone: "mystery",
+    responseFactory: ({ state }) => {
+      const rng = mkRng(state);
+      // Find active chain
+      for (const chain of CONVERSATION_CHAINS) {
+        if (!state.sessionFlags[`${chain.id}-started`]) continue;
+        // Find current step
+        for (let step = chain.steps.length - 1; step >= 1; step--) {
+          if (state.sessionFlags[`${chain.id}-${step}`]) {
+            // Next step
+            const next = step + 1;
+            if (next < chain.steps.length) {
+              const result = getChainResponse(chain.id, next, state, state.corruption, rng);
+              if (result) {
+                const hint = result.hint ? ` [${result.hint}]` : "";
+                return [result.text + hint];
+              }
+            }
+            return ["That's all I have to say about that. For now."];
+          }
+        }
+        // At step 0, advance to step 1
+        const result = getChainResponse(chain.id, 1, state, state.corruption, rng);
+        if (result) {
+          const hint = result.hint ? ` [${result.hint}]` : "";
+          return [result.text + hint];
+        }
+      }
+      return ["I'm not sure what you want me to continue. Ask me about something."];
+    },
+    action: { type: "SET_SESSION_FLAG", flag: "__chain_advance__" },
+  },
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // PRIORITY 28: Chain starters
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  {
+    id: "chain-sonar-start",
+    priority: 28,
+    intents: ["question", "query-topic"],
+    nouns: ["sonar"],
+    conditions: { noSessionFlag: "chain-sonar-started" },
+    tone: "mystery",
+    responseFactory: ({ state }) => {
+      const rng = mkRng(state);
+      const result = getChainResponse("chain-sonar", 0, state, state.corruption, rng);
+      return [result ? result.text + (result.hint ? ` [${result.hint}]` : "") : "The array is listening."];
+    },
+    action: { type: "SET_SESSION_FLAG", flag: "chain-sonar-started" },
+  },
+
+  {
+    id: "chain-identity-start",
+    priority: 28,
+    intents: ["question", "query-topic"],
+    nouns: ["orpheus"],
+    conditions: { noSessionFlag: "chain-identity-started", minCorruption: 20 },
+    tone: "mystery",
+    responseFactory: ({ state }) => {
+      const rng = mkRng(state);
+      const result = getChainResponse("chain-identity", 0, state, state.corruption, rng);
+      return [result ? result.text + (result.hint ? ` [${result.hint}]` : "") : "I am ORPHEUS."];
+    },
+    action: { type: "SET_SESSION_FLAG", flag: "chain-identity-started" },
+  },
+
+  {
+    id: "chain-outside-start",
+    priority: 28,
+    intents: ["question", "query-topic"],
+    nouns: ["monster"],
+    conditions: { noSessionFlag: "chain-outside-started", minCorruption: 30 },
+    tone: "mystery",
+    responseFactory: ({ state }) => {
+      const rng = mkRng(state);
+      const result = getChainResponse("chain-outside", 0, state, state.corruption, rng);
+      return [result ? result.text + (result.hint ? ` [${result.hint}]` : "") : "The things outside."];
+    },
+    action: { type: "SET_SESSION_FLAG", flag: "chain-outside-started" },
+  },
+
+  {
+    id: "chain-mission-start",
+    priority: 28,
+    intents: ["question", "query-topic"],
+    nouns: ["mission"],
+    conditions: { noSessionFlag: "chain-mission-started", minCorruption: 40 },
+    tone: "mystery",
+    responseFactory: ({ state }) => {
+      const rng = mkRng(state);
+      const result = getChainResponse("chain-mission", 0, state, state.corruption, rng);
+      return [result ? result.text + (result.hint ? ` [${result.hint}]` : "") : "The mission."];
+    },
+    action: { type: "SET_SESSION_FLAG", flag: "chain-mission-started" },
+  },
+
+  {
+    id: "chain-pattern-start",
+    priority: 28,
+    keywords: ["how am i doing", "what do you think of me", "my performance", "my style", "evaluate me"],
+    conditions: { noSessionFlag: "chain-pattern-started", minCorruption: 20 },
+    tone: "mystery",
+    responseFactory: ({ state }) => {
+      const rng = mkRng(state);
+      const result = getChainResponse("chain-pattern", 0, state, state.corruption, rng);
+      return [result ? result.text + (result.hint ? ` [${result.hint}]` : "") : "You want my assessment?"];
+    },
+    action: { type: "SET_SESSION_FLAG", flag: "chain-pattern-started" },
+  },
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // PRIORITY 27: Think / Log / Listen / Examine
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  {
+    id: "cmd-think",
+    priority: 27,
+    intents: ["action"],
+    verbs: ["think", "log"],
+    tone: "mystery",
+    responseFactory: ({ state }) => {
+      const rng = mkRng(state);
+      return [generateCaptainsLog(state, state.corruption, rng)];
+    },
+  },
+
+  {
+    id: "cmd-listen",
+    priority: 27,
+    intents: ["action"],
+    verbs: ["listen"],
+    tone: "mystery",
+    responseFactory: ({ state }) => {
+      const rng = mkRng(state);
+      return [generateListenDescription(state, state.corruption, rng).join(" ")];
+    },
+  },
+
+  {
+    id: "cmd-examine",
+    priority: 27,
+    intents: ["action"],
+    verbs: ["examine"],
+    tone: "mystery",
+    responseFactory: ({ state }) => {
+      const rng = mkRng(state);
+      return [generateExamineDescription(state, state.corruption, rng).join(" ")];
+    },
+  },
+
+  // ══════════════════════════════════════════════════════════════════════════════
   // PRIORITY 30: Help
   // ══════════════════════════════════════════════════════════════════════════════
 
@@ -1434,8 +1651,8 @@ export const dialogueRules: DialogueRule[] = [
     keywords: ["help", "commands", "what can", "how do i start", "what do i do"],
     tone: "info",
     responseFactory: () => [
-      "Actions: ping / lock / fire / quiet / raise periscope / look radar / look periscope. Queries: status / where / ask about [topic]. Topics: monster, boat, sub, boreal echo, silt choir, hull, battery, noise, depth, extraction, war, lattice, syndicate, pale fleet, orpheus, wreck, abyss, silence, words, phase, logs.",
-      "I understand verbs and nouns. Actions go first: ping, lock, fire, quiet, raise periscope, look radar, look periscope. Questions use: ask about [topic] or what is [topic]. Topics include the tactical (hull, battery, noise) and the contextual (war, lattice, orpheus, phase, wreck, words).",
+      "Actions: ping / lock / fire / quiet / deploy decoy / look radar / look sonar. Queries: status / where / ask about [topic]. Reflection: think / listen / examine. Topics: monster, boat, sub, hull, battery, noise, depth, extraction, orpheus, war, lattice, syndicate, wreck, abyss, silence, words, phase, logs, mission.",
+      "I understand verbs and nouns. Actions: ping, lock, fire, quiet, deploy decoy. Awareness: listen (soundscape), examine (surroundings), think (captain's log). Questions: ask about [topic] or what is [topic]. When I have more to say, I'll tell you — say 'go on' to continue.",
     ],
   },
 ];

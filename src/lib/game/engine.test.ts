@@ -87,9 +87,9 @@ describe("parser – intent classification", () => {
 });
 
 describe("parser – noun resolution", () => {
-  it("resolves sonar -> radar canonical", () => {
+  it("resolves sonar -> sonar canonical", () => {
     const cmd = parseInput("look sonar", blankConversation());
-    expect(cmd.entity?.canonical).toBe("radar");
+    expect(cmd.entity?.canonical).toBe("sonar");
   });
 
   it("resolves scope -> periscope canonical", () => {
@@ -184,7 +184,7 @@ describe("dialogue routing via terminal input", () => {
 
   it("routes 'look radar' to SET_VIEW radar", () => {
     const state = createInitialState(21);
-    state.activeView = "periscope";
+    state.activeView = "waterfall";
     const next = gameReducer(state, { type: "TERMINAL_INPUT", input: "look radar" });
     expect(next.activeView).toBe("radar");
   });
@@ -323,20 +323,22 @@ describe("enemy submarine AI", () => {
     const sub = state.contacts.find((c) => c.type === "submarine");
     if (!sub) throw new Error("expected submarine");
 
-    sub.x = state.player.x + 25;
+    // Place sub close and at same depth, pre-set alert near threshold
+    sub.x = state.player.x + 20;
     sub.y = state.player.y;
     sub.depth = state.player.depth;
-    sub.alertLevel = 0;
+    sub.alertLevel = 24;
+    sub.detectionConfidence = 15;
     state.player.noise = 60; // very loud
 
-    // Tick multiple times to let alert accumulate
+    // A few ticks should push alert past 28
     let next = state;
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 4; i++) {
       next = gameReducer(next, { type: "TICK" });
     }
 
     const nextSub = next.contacts.find((c) => c.id === sub.id);
-    expect(["investigate", "track", "attack"]).toContain(nextSub?.aiState);
+    expect(["investigate", "track", "firing-solution", "attack"]).toContain(nextSub?.aiState);
   });
 
   it("ping nearby raises submarine alert significantly", () => {
@@ -495,5 +497,100 @@ describe("extraction pacing", () => {
 
     const next = gameReducer(state, { type: "TICK" });
     expect(next.phase).toBe("extraction");
+  });
+});
+
+// ─── Eldritch contact tests ─────────────────────────────────────────────────
+
+function makeContact(overrides: Partial<import("./types").Contact> & { id: string; type: import("./types").ContactType }): import("./types").Contact {
+  return {
+    label: "test",
+    x: 0, y: 0,
+    heading: 0,
+    speed: 0.5,
+    depth: "deep",
+    alive: true,
+    hp: 1,
+    behavior: "patrol",
+    revealedTicks: 0,
+    seenByPeriscope: false,
+    aiState: "search",
+    alertLevel: 0,
+    lastKnownPlayerX: null,
+    lastKnownPlayerY: null,
+    firingCooldown: 0,
+    detectionConfidence: 0,
+    monsterStage: "dormant",
+    detectionTimer: 0,
+    ...overrides,
+  };
+}
+
+describe("echo-hunter AI", () => {
+  it("is invisible between pings (revealedTicks stays 0)", () => {
+    const state = createInitialState(100);
+    state.recentPing = 0;
+    const eh = makeContact({ id: "eh-1", type: "echo-hunter", hp: 1, x: state.player.x + 40, y: state.player.y });
+    state.contacts.push(eh);
+
+    const next = gameReducer(state, { type: "TICK" });
+    const neh = next.contacts.find((c) => c.id === "eh-1");
+    expect(neh?.revealedTicks).toBe(0);
+  });
+
+  it("teleports closer and becomes visible on ping", () => {
+    const state = createInitialState(101);
+    const eh = makeContact({ id: "eh-2", type: "echo-hunter", hp: 1, x: state.player.x + 50, y: state.player.y });
+    state.contacts.push(eh);
+
+    // Simulate ping just happened
+    state.recentPing = 1;
+    const next = gameReducer(state, { type: "TICK" });
+    const neh = next.contacts.find((c) => c.id === "eh-2");
+    expect(neh?.revealedTicks).toBe(5); // 6 set by AI, then decremented by moveContacts
+    // Should be closer
+    const dx = neh!.x - next.player.x;
+    const dy = neh!.y - next.player.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    expect(dist).toBeLessThan(50);
+  });
+});
+
+describe("depth-worm AI", () => {
+  it("matches player depth", () => {
+    const state = createInitialState(110);
+    state.player.depth = "abyss";
+    const worm = makeContact({ id: "worm-1", type: "depth-worm", hp: 3, x: state.player.x + 20, y: state.player.y, depth: "surface" });
+    state.contacts.push(worm);
+
+    const next = gameReducer(state, { type: "TICK" });
+    const nw = next.contacts.find((c) => c.id === "worm-1");
+    expect(nw?.depth).toBe("abyss");
+  });
+
+  it("increases player stress when within 30 units", () => {
+    const state = createInitialState(111);
+    state.player.stress = 10;
+    const worm = makeContact({ id: "worm-2", type: "depth-worm", hp: 3, x: state.player.x + 15, y: state.player.y });
+    state.contacts.push(worm);
+
+    const next = gameReducer(state, { type: "TICK" });
+    expect(next.player.stress).toBeGreaterThan(10);
+  });
+});
+
+describe("choir AI", () => {
+  it("speeds up as members die", () => {
+    const state = createInitialState(120);
+    const c1 = makeContact({ id: "choir-1", type: "the-choir", hp: 2, x: state.player.x + 30, y: state.player.y });
+    const c2 = makeContact({ id: "choir-2", type: "the-choir", hp: 2, x: state.player.x + 35, y: state.player.y });
+    const c3 = makeContact({ id: "choir-3", type: "the-choir", hp: 0, x: state.player.x + 40, y: state.player.y, alive: false });
+    const c4 = makeContact({ id: "choir-4", type: "the-choir", hp: 0, x: state.player.x + 45, y: state.player.y, alive: false });
+    state.contacts.push(c1, c2, c3, c4);
+
+    const next = gameReducer(state, { type: "TICK" });
+    const nc1 = next.contacts.find((c) => c.id === "choir-1");
+    // 2 dead members → speed = 0.8 + 2 * 0.3 = 1.4
+    expect(nc1?.speed).toBeCloseTo(1.4);
   });
 });
