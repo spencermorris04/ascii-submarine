@@ -846,3 +846,142 @@
   color: rgba(133, 255, 196, 0.55);
   line-height: 1.5;
 }
+
+/* ─── Crew Roster ──────────────────────────────────────────────────────────── */
+
+.crewSection {
+  margin-top: 0.75rem;
+}
+
+.crewHeader {
+  font-size: 0.68rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(180, 255, 220, 0.5);
+  margin-bottom: 0.5rem;
+}
+
+.crewGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0.4rem;
+}
+
+.crewCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid rgba(133, 255, 196, 0.18);
+  background: rgba(2, 20, 14, 0.55);
+  transition: border-color 100ms ease;
+}
+
+.crewCardWarn {
+  composes: crewCard;
+  border-color: rgba(255, 200, 100, 0.35);
+}
+
+.crewCardDead {
+  composes: crewCard;
+  border-color: rgba(255, 80, 80, 0.3);
+  opacity: 0.4;
+}
+
+.crewCardDisabled {
+  composes: crewCard;
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.crewName {
+  font-size: 0.74rem;
+  letter-spacing: 0.08em;
+}
+
+.crewInfo {
+  color: rgba(180, 255, 220, 0.5);
+  font-size: 0.6rem;
+  letter-spacing: 0.04em;
+}
+
+.crewTraitHint {
+  display: inline-block;
+  margin-left: 0.25rem;
+  color: rgba(133, 255, 196, 0.3);
+  cursor: help;
+  font-size: 0.55rem;
+}
+
+.crewStats {
+  font-family: inherit;
+  font-size: 0.6rem;
+  color: rgba(133, 255, 196, 0.65);
+  letter-spacing: 0.06em;
+}
+
+.crewStation {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  margin-top: 0.2rem;
+}
+
+.crewStation select {
+  flex: 1;
+  background: rgba(2, 20, 14, 0.8);
+  border: 1px solid rgba(133, 255, 196, 0.2);
+  color: rgba(199, 255, 226, 0.85);
+  font-family: inherit;
+  font-size: 0.6rem;
+  padding: 0.2rem 0.3rem;
+  letter-spacing: 0.06em;
+}
+
+.btnSmall {
+  background: none;
+  border: 1px solid rgba(133, 255, 196, 0.2);
+  color: rgba(199, 255, 226, 0.65);
+  font-family: inherit;
+  font-size: 0.55rem;
+  padding: 0.2rem 0.4rem;
+  cursor: pointer;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  transition: border-color 100ms ease;
+}
+
+.btnSmall:hover {
+  border-color: rgba(133, 255, 196, 0.4);
+}
+
+.btnSmall:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.recruitSection {
+  margin-top: 0.6rem;
+}
+
+/* ─── Crew Debrief ─────────────────────────────────────────────────────────── */
+
+.crewDebrief {
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid rgba(255, 120, 80, 0.25);
+  background: rgba(30, 8, 4, 0.4);
+}
+
+.crewLost {
+  color: rgba(255, 120, 80, 0.85);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+}
+
+.crewInjuredLabel {
+  color: rgba(255, 200, 100, 0.75);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  margin-top: 0.2rem;
+}
