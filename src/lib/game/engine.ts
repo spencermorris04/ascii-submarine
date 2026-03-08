@@ -6,6 +6,8 @@ import type {
   ContactBehavior,
   ContactType,
   ConversationState,
+  CrewMember,
+  CrewRoster,
   DepthBand,
   DepthCharge,
   EnemySpec,
@@ -21,12 +23,29 @@ import type {
   MissionPhase,
   MonsterStage,
   ObstacleSpec,
+  StationId,
   TerminalEntry,
   TorpedoType,
   UnlockRecord,
   ZoneTemplate,
 } from "./types";
 import { DEFAULT_LOADOUT_MODS, DEFAULT_BEHAVIOR_PROFILE } from "./types";
+import {
+  updateCrewTick,
+  applyCrewDamage,
+  deriveCrewStress,
+  reassignCrew,
+  computeStationEfficiency,
+  DEFAULT_STATION_EFFICIENCY,
+  EMPTY_CREW_ROSTER,
+} from "./crew";
+import {
+  checkCrewEvents,
+  resolveDilemma,
+  startCrewConversation,
+  respondToCrewConversation,
+  resolveDilemmaViaComms,
+} from "./crew-events";
 import { isPassable, moveWithCollision, findPassablePoint, terrainSDF, clampToTerrain, TERRAIN_LANDMARKS } from "./terrain";
 import {
   generateShipAmbient,
@@ -54,7 +73,7 @@ const DEPTH_ORDER: DepthBand[] = ["surface", "periscope", "deep", "abyss"];
 const WORLD_LIMIT = 500;
 const PING_RANGE = 88;
 const PERISCOPE_RANGE = 92; // still used for periscope-depth lock targeting
-const TORPEDO_RANGE = 72;
+export const TORPEDO_RANGE = 72;
 const EXTRACTION_RADIUS = 20;
 
 // ─── 3-D depth mapping (metres below sea surface) ─────────────────────────────
@@ -288,19 +307,19 @@ function createContactsFromSpecs(
     );
   }
 
-  // Monsters based on presence
+  // Monsters based on presence — speeds high enough to catch standard-speed player
   if (monsterPresence === "active" || monsterPresence === "aggressive") {
     contacts.push(
-      placeContact(rng, contacts, "monster-1", "monster", "Unclassified Mass", "abyss", "stalk", 0.7, 99, 50, 130),
+      placeContact(rng, contacts, "monster-1", "monster", "Unclassified Mass", "abyss", "stalk", 1.3, 99, 50, 130),
     );
     if (monsterPresence === "aggressive") {
       contacts.push(
-        placeContact(rng, contacts, "monster-2", "monster", "Unclassified Mass", "deep", "stalk", 0.75, 99, 40, 100),
+        placeContact(rng, contacts, "monster-2", "monster", "Unclassified Mass", "deep", "stalk", 1.35, 99, 40, 100),
       );
     }
   } else if (monsterPresence === "distant") {
     contacts.push(
-      placeContact(rng, contacts, "monster-1", "monster", "Unclassified Mass", "abyss", "stalk", 0.6, 99, 80, 160),
+      placeContact(rng, contacts, "monster-1", "monster", "Unclassified Mass", "abyss", "stalk", 1.2, 99, 80, 160),
     );
   }
 
@@ -419,6 +438,7 @@ export function createInitialState(
     },
     contacts,
     depthCharges: [],
+    torpedoTrails: [],
     objective: {
       requiredSubs,
       requiredBoats,
@@ -453,6 +473,10 @@ export function createInitialState(
     previousDepth: "deep",
     corruption: 0,
     behaviorProfile: { ...DEFAULT_BEHAVIOR_PROFILE },
+    crewRoster: { ...EMPTY_CREW_ROSTER },
+    stationEfficiency: { ...DEFAULT_STATION_EFFICIENCY },
+    lastMonsterEncounterTick: 0,
+    monsterSpawnCounter: 0,
   };
 }
 
@@ -467,7 +491,7 @@ export function getContactSnapshot(state: GameState, contact: Contact): HudSnaps
     periscopeReady && distance <= PERISCOPE_RANGE && Math.abs(relative) <= 64 && contact.alive;
   // Depth affects effective radar display range
   const depthPingMult = DEPTH_PING_MULT[state.player.depth];
-  const effectiveRadarRange = PING_RANGE * depthPingMult * state.loadoutMods.sonarRangeMultiplier;
+  const effectiveRadarRange = PING_RANGE * depthPingMult * state.loadoutMods.sonarRangeMultiplier * state.stationEfficiency.sonar;
   const visibleByRadar =
     state.activeView === "radar" &&
     contact.revealedTicks > 0 &&
@@ -536,11 +560,15 @@ function movePlayer(state: GameState) {
     if (state.tick % 12 === 0) {
       pushEntry(state, "system", "warning", "Hull scraping against cave wall!");
     }
+    setCue(state, "hull-scrape");
   }
 }
 
 function updateResources(state: GameState) {
-  const drainMult = state.loadoutMods.batteryDrainMultiplier;
+  // Reactor crew efficiency affects battery drain (higher efficiency = less drain)
+  const reactorEff = state.stationEfficiency.reactor;
+  const reactorDrainMult = reactorEff > 0 ? 1.0 / reactorEff : 1.4;
+  const drainMult = state.loadoutMods.batteryDrainMultiplier * reactorDrainMult;
   const abyssDrain = state.player.depth === "abyss" ? 0.032 : state.player.depth === "deep" ? 0.005 : 0;
   state.player.battery = clamp(
     state.player.battery -
@@ -550,21 +578,34 @@ function updateResources(state: GameState) {
     100,
   );
 
+  // Helm crew efficiency affects noise output (higher efficiency = less noise)
+  const helmEff = state.stationEfficiency.helm;
+  const helmNoiseMult = helmEff > 0 ? 1.0 / helmEff : 1.5;
+
   // Depth transition noise — decays over a few ticks
   const depthNoisePenalty = state.depthTransitionTicks < 6 ? 8 * (1 - state.depthTransitionTicks / 6) : 0;
   const targetNoise =
-    state.player.speed === "silent" ? 12 : state.player.speed === "standard" ? 28 : 55;
+    (state.player.speed === "silent" ? 12 : state.player.speed === "standard" ? 28 : 55) * helmNoiseMult;
   const quietModifier = state.player.quietTicks > 0 ? -10 : 0;
   const pingModifier = state.recentPing > 0 ? 8 : 0;
 
   state.player.noise = clamp(state.player.noise + (targetNoise + quietModifier + pingModifier + depthNoisePenalty - state.player.noise) * 0.35, 0, 100);
-  state.player.stress = clamp(
-    state.player.stress +
-      (state.player.depth === "abyss" ? 0.42 : state.player.depth === "deep" ? 0.12 : state.player.depth === "periscope" ? -0.1 : -0.18) +
-      (state.player.speed === "flank" ? 0.12 : -0.04),
-    0,
-    100,
-  );
+
+  // Stress: blend environmental stress with crew-derived stress when crew exists
+  const envStress =
+    (state.player.depth === "abyss" ? 0.42 : state.player.depth === "deep" ? 0.12 : state.player.depth === "periscope" ? -0.1 : -0.18) +
+    (state.player.speed === "flank" ? 0.12 : -0.04);
+  if (state.crewRoster.members.length > 0) {
+    const crewStress = deriveCrewStress(state.crewRoster);
+    // Blend: drift toward crew-derived stress + environmental modifiers
+    state.player.stress = clamp(
+      state.player.stress + (crewStress - state.player.stress) * 0.02 + envStress,
+      0,
+      100,
+    );
+  } else {
+    state.player.stress = clamp(state.player.stress + envStress, 0, 100);
+  }
 
   // ── Crush depth hull damage at abyss ──
   if (state.player.depth === "abyss") {
@@ -696,8 +737,8 @@ function moveContacts(state: GameState) {
           contact.heading = wrapAngle(contact.heading + 0.6);
         }
 
-        if (stage === "approaching") speedMultiplier = 1.6;
-        if (stage === "striking") speedMultiplier = 2.2;
+        if (stage === "approaching") speedMultiplier = 1.3;
+        if (stage === "striking") speedMultiplier = 1.7;
         break;
       }
       default:
@@ -735,6 +776,7 @@ function applyPassiveSightings(state: GameState) {
           state, "terminal", "warning",
           `Surface contact: ${contact.label}. Patrol silhouette crossing the glass. Lock and fire — or they will call for help.`,
         );
+        setCue(state, "contact-new");
       }
     }
 
@@ -742,6 +784,14 @@ function applyPassiveSightings(state: GameState) {
     if (contact.type === "submarine" && contact.revealedTicks > 0 && !state.sessionFlags.firstSubContact) {
       state.sessionFlags.firstSubContact = true;
       pushEntry(state, "terminal", "info", `${contact.label} painted on radar. Lock with L, fire with F.`);
+      setCue(state, "contact-new");
+    }
+
+    // New contact detection — sonar blip when a contact first appears on radar
+    const contactSeenFlag = `contactSeen-${contact.id}`;
+    if (snapshot.visible && !state.sessionFlags[contactSeenFlag]) {
+      state.sessionFlags[contactSeenFlag] = true;
+      setCue(state, "contact-new");
     }
   }
 }
@@ -853,7 +903,7 @@ function updateSubmarineAI(state: GameState, sub: Contact, dist: number, sameDep
     if (!state.sessionFlags[firingSolFlag]) {
       state.sessionFlags[firingSolFlag] = true;
       pushEntry(state, "terminal", "alert", `${sub.label} has a firing solution. Change depth or go silent NOW.`);
-      setCue(state, "damage");
+      setCue(state, "warning");
     }
   }
 
@@ -881,16 +931,18 @@ function updateSubmarineAI(state: GameState, sub: Contact, dist: number, sameDep
     sub.firingCooldown = 30;
     // Reposition after firing — loses confidence
     sub.detectionConfidence = clamp(sub.detectionConfidence - 28, 0, 100);
+    setCue(state, "torpedo-incoming");
     damagePlayer(state, 10, `Torpedo impact from ${sub.label}. They found us.`, "destroyed");
   }
 }
 
 function updateDestroyerAI(state: GameState, destroyer: Contact, dist: number) {
   // Destroyers are surface vessels that detect via sonar and drop depth charges
-  const noiseHigh = state.player.noise > 30;
+  const noiseHigh = state.player.noise > 35;
   const pingNearby = state.recentPing > 0 && dist < 80;
   const playerShallow = state.player.depth === "surface" || state.player.depth === "periscope";
   const acrossThermo = crossesThermocline(state.player.depth, destroyer.depth);
+  const veryQuiet = state.player.noise < 15 && state.player.speed === "silent";
 
   // Firing cooldown
   if (destroyer.firingCooldown > 0) destroyer.firingCooldown -= 1;
@@ -912,6 +964,11 @@ function updateDestroyerAI(state: GameState, destroyer: Contact, dist: number) {
     destroyer.alertLevel = clamp(destroyer.alertLevel + alertRise, 0, 100);
     destroyer.lastKnownPlayerX = state.player.x;
     destroyer.lastKnownPlayerY = state.player.y;
+  } else if (veryQuiet) {
+    // Silent running makes the sub nearly invisible to surface ships
+    const decayMult = acrossThermo ? 2.5 : 1.0;
+    destroyer.alertLevel = clamp(destroyer.alertLevel - 5 * decayMult, 0, 100);
+    destroyer.detectionConfidence = clamp(destroyer.detectionConfidence - 8 * decayMult, 0, 100);
   } else {
     // Deeper player = harder to track, faster decay
     const decayMult = acrossThermo ? 1.8 : 1.0;
@@ -930,7 +987,7 @@ function updateDestroyerAI(state: GameState, destroyer: Contact, dist: number) {
     destroyer.aiState = "search";
   } else if (destroyer.alertLevel < 55) {
     destroyer.aiState = "investigate";
-  } else if (destroyer.detectionConfidence >= 60) {
+  } else if (destroyer.detectionConfidence >= 60 && !veryQuiet) {
     destroyer.aiState = "attack";
   } else {
     destroyer.aiState = "track";
@@ -1247,6 +1304,75 @@ function updateMonsterStage(state: GameState, monster: Contact, dist: number) {
   }
 }
 
+// ─── Forced monster encounter spawning ──────────────────────────────────────
+// First encounter: 30s (~107 ticks). After that: every 120s (~428 ticks).
+const FIRST_MONSTER_DEADLINE_TICKS = 107;
+const RECURRING_MONSTER_DEADLINE_TICKS = 428;
+
+function maybeForceMonsterSpawn(state: GameState) {
+  if (state.phase !== "hunting") return;
+
+  // Check if any alive monster/eldritch is actively engaging (stalking or closer, or within 50u)
+  const MONSTER_TYPES: ContactType[] = ["monster", "echo-hunter", "mimic", "depth-worm", "the-choir"];
+  const hasActiveMonster = state.contacts.some((c) => {
+    if (!c.alive || !MONSTER_TYPES.includes(c.type)) return false;
+    if (c.monsterStage === "stalking" || c.monsterStage === "approaching" || c.monsterStage === "striking") return true;
+    return distanceTo(state.player, c) < 50;
+  });
+  if (hasActiveMonster) {
+    state.lastMonsterEncounterTick = state.tick;
+    return;
+  }
+
+  const ticksSinceLast = state.tick - state.lastMonsterEncounterTick;
+  const deadline = state.monsterSpawnCounter === 0 ? FIRST_MONSTER_DEADLINE_TICKS : RECURRING_MONSTER_DEADLINE_TICKS;
+
+  if (ticksSinceLast < deadline) return;
+
+  // Force-spawn a monster near the player
+  const rng = createRng(state.seed + state.tick * 137 + state.monsterSpawnCounter * 53);
+  const spawnId = `monster-forced-${state.monsterSpawnCounter + 1}`;
+  const playerDepth = state.player.depth === "surface" ? "deep" : state.player.depth;
+
+  // Spawn 25-45 units away — close enough to engage quickly
+  const pos = findPassablePoint(rng, state.player.x, state.player.y, 25, 45, 80, playerDepth);
+  if (!pos) return;
+
+  const heading = bearingFrom(pos, state.player); // face toward player immediately
+
+  const monster: Contact = {
+    id: spawnId,
+    type: "monster",
+    label: "Unclassified Mass",
+    x: pos.x,
+    y: pos.y,
+    heading,
+    speed: 1.3,
+    depth: playerDepth,
+    alive: true,
+    hp: 99,
+    behavior: "stalk",
+    revealedTicks: 0,
+    seenByPeriscope: false,
+    aiState: "search" as EnemyAiState,
+    alertLevel: 0,
+    lastKnownPlayerX: null,
+    lastKnownPlayerY: null,
+    firingCooldown: 0,
+    detectionConfidence: 0,
+    monsterStage: "stalking" as MonsterStage, // start already stalking
+    detectionTimer: 0,
+  };
+
+  state.contacts.push(monster);
+  state.monsterSpawnCounter += 1;
+  state.lastMonsterEncounterTick = state.tick;
+
+  // Ominous warning
+  pushEntry(state, "terminal", "mystery", "Hydrophone spike. Something large just appeared on the scope — close.");
+  setCue(state, "monster");
+}
+
 function applyPing(state: GameState) {
   if (state.pingCooldown > 0 || state.phase === "complete" || state.phase === "failed") {
     return;
@@ -1255,7 +1381,8 @@ function applyPing(state: GameState) {
   // Depth-dependent sonar effectiveness + battery factor
   const batteryFactor = state.player.battery < 25 ? 0.65 : state.player.battery < 50 ? 0.82 : 1.0;
   const depthFactor = DEPTH_PING_MULT[state.player.depth];
-  const effectiveRange = PING_RANGE * batteryFactor * depthFactor * state.loadoutMods.sonarRangeMultiplier;
+  const sonarEff = state.stationEfficiency.sonar;
+  const effectiveRange = PING_RANGE * batteryFactor * depthFactor * state.loadoutMods.sonarRangeMultiplier * sonarEff;
 
   state.pingCooldown = 14;
   state.pingFlash = 6;
@@ -1333,7 +1460,9 @@ function updateLock(state: GameState) {
     return;
   }
 
-  const alignmentBonus = Math.abs(snapshot.relativeBearing) <= 18 ? 14 : 7;
+  const weaponsEff = state.stationEfficiency.weapons;
+  const aligned = Math.abs(snapshot.relativeBearing) <= 18;
+  const alignmentBonus = (aligned ? 14 : 7) * weaponsEff;
 
   // Battery penalty: low battery degrades lock settle rate
   const batteryFactor = state.player.battery < 25 ? 0.4 : state.player.battery < 45 ? 0.7 : 1.0;
@@ -1341,16 +1470,51 @@ function updateLock(state: GameState) {
   // Stress drift: high stress causes lock to slip
   const stressDrift = state.player.stress > 75 ? -3 : state.player.stress > 60 ? -1.5 : 0;
 
+  const outOfRange = snapshot.distance > TORPEDO_RANGE;
+  const rangePenalty = outOfRange ? 5 : 0;
+
+  const prevLock = state.lockProgress;
   state.lockProgress = clamp(
-    state.lockProgress + (alignmentBonus * batteryFactor) + stressDrift - (snapshot.distance > TORPEDO_RANGE ? 5 : 0),
+    state.lockProgress + (alignmentBonus * batteryFactor) + stressDrift - rangePenalty,
     0,
     100,
   );
 
-  // Emit advisory when lock is stressed
-  if (stressDrift < 0 && state.lockProgress > 65 && state.lockProgress < 100 && state.tick % 22 === 0 && !state.sessionFlags.stressLockWarning) {
-    state.sessionFlags.stressLockWarning = true;
-    pushEntry(state, "terminal", "warning", "Lock drifting — stress is above threshold. Reduce depth or speed.");
+  // Emit specific advisories about lock degradation factors (rate-limited per factor)
+  if (state.tick % 18 === 0 && state.lockProgress < 100 && state.lockProgress > 10) {
+    const problems: string[] = [];
+    if (outOfRange) problems.push(`target beyond torpedo range (${Math.round(snapshot.distance)}/${TORPEDO_RANGE}u)`);
+    if (!aligned) problems.push(`bearing off — turn toward target (${Math.round(Math.abs(snapshot.relativeBearing))}° off-bow)`);
+    if (batteryFactor < 1) problems.push(`low battery degrading fire control (${Math.round(state.player.battery)}%)`);
+    if (stressDrift < 0) problems.push(`crew stress causing lock drift (${Math.round(state.player.stress)}%)`);
+
+    if (problems.length > 0 && state.lockProgress < prevLock + 2) {
+      const flagKey = `lock-advisory-${state.tick}`;
+      if (!state.sessionFlags[flagKey]) {
+        state.sessionFlags[flagKey] = true;
+        pushEntry(state, "terminal", "warning", `Lock degraded: ${problems.join("; ")}.`);
+      }
+    }
+  }
+
+  // Fire-ready notification
+  if (prevLock < 100 && state.lockProgress >= 100 && !state.sessionFlags["lock-ready-announced"]) {
+    state.sessionFlags["lock-ready-announced"] = true;
+    const tType = state.loadoutMods.torpedoType;
+    pushEntry(state, "terminal", "info", `Lock complete — ${tType} torpedo ready. Press F or type FIRE.`);
+  }
+  // Reset ready flag if lock drops
+  if (state.lockProgress < 100) {
+    state.sessionFlags["lock-ready-announced"] = false;
+  }
+
+  // Guided torpedo early-fire notification
+  if (state.loadoutMods.torpedoType === "guided" && prevLock < 70 && state.lockProgress >= 70 && !state.sessionFlags["guided-ready-announced"]) {
+    state.sessionFlags["guided-ready-announced"] = true;
+    pushEntry(state, "terminal", "info", "Guided lock threshold reached (70%) — can fire now. Full lock at 100% improves accuracy.");
+  }
+  if (state.lockProgress < 70) {
+    state.sessionFlags["guided-ready-announced"] = false;
   }
 }
 
@@ -1359,6 +1523,28 @@ function damagePlayer(state: GameState, amount: number, cause: string, ending?: 
   state.player.hull = clamp(state.player.hull - effectiveAmount, 0, 100);
   pushEntry(state, "terminal", "alert", cause);
   setCue(state, "damage");
+
+  // Crew casualties from significant hits
+  if (effectiveAmount > 2 && state.crewRoster.members.length > 0) {
+    const rng = createRng(state.seed + state.tick * 31);
+    const prevAlive = state.crewRoster.members.filter((m) => m.alive).length;
+    applyCrewDamage(state, effectiveAmount, rng);
+    const nowAlive = state.crewRoster.members.filter((m) => m.alive).length;
+    // Report crew casualties
+    if (nowAlive < prevAlive) {
+      const dead = state.crewRoster.members.find((m) => !m.alive && m.station === null);
+      if (dead) {
+        pushEntry(state, "terminal", "alert", `We've lost ${dead.name}.`);
+      }
+    }
+    // Report crew injuries
+    for (const m of state.crewRoster.members) {
+      if (m.alive && m.injury > 0 && !state.sessionFlags[`crew-injury-${m.id}`]) {
+        state.sessionFlags[`crew-injury-${m.id}`] = true;
+        pushEntry(state, "terminal", "warning", `${m.name} injured in the blast.`);
+      }
+    }
+  }
 
   // Behavior tracking
   maybeAddEventReaction(state, "first-damage");
@@ -1392,10 +1578,30 @@ function resolveHazards(state: GameState) {
   }
 }
 
+// Proximity alert: fire a distinct chirp when hostile contacts are dangerously close
+function checkProximityAlert(state: GameState) {
+  // Only alert every 8 ticks to avoid spam
+  if (state.tick % 8 !== 0) return;
+
+  const PROX_ALERT_DIST = 18;
+  const playerDI = depthIndex(state.player.depth);
+  for (const c of state.contacts) {
+    if (!c.alive) continue;
+    if (c.type === "obstacle" || c.type === "decoy") continue;
+    const dist = distanceTo(state.player, c);
+    const depthDelta = Math.abs(playerDI - depthIndex(c.depth));
+    if (dist < PROX_ALERT_DIST && depthDelta <= 1) {
+      setCue(state, "proximity-alert");
+      return; // one alert per tick cycle is enough
+    }
+  }
+}
+
 function maybeAddNarration(state: GameState) {
   if (state.player.battery < 35 && !state.sessionFlags.lowBattery) {
     state.sessionFlags.lowBattery = true;
     pushEntry(state, "terminal", "warning", "Battery below thirty-five. Sonar range and lock rate are degrading.");
+    setCue(state, "warning");
     state.behaviorProfile.lastWarningTick = state.tick;
     state.behaviorProfile.lastWarningHeeded = false;
   }
@@ -1403,11 +1609,13 @@ function maybeAddNarration(state: GameState) {
   if (state.player.battery < 20 && !state.sessionFlags.criticalBattery) {
     state.sessionFlags.criticalBattery = true;
     pushEntry(state, "terminal", "alert", "Battery critical. Sonar is compromised. Switch to silent immediately.");
+    setCue(state, "warning");
   }
 
   if (state.player.stress > 70 && !state.sessionFlags.highStress) {
     state.sessionFlags.highStress = true;
     pushEntry(state, "terminal", "warning", "Stress elevated. Lock is drifting. The bolts are beginning to pray.");
+    setCue(state, "warning");
   }
 
   if (state.networkAlertLevel > 50 && !state.sessionFlags.networkAlertHigh) {
@@ -1569,12 +1777,22 @@ function fireTorpedo(state: GameState) {
   const torpDamage = tType === "heavy" ? 2 : 1;
   const torpNoise = tType === "heavy" ? 24 : 18;
 
+  const target = state.contacts.find((contact) => contact.id === state.targetId);
+
   if (state.lockProgress < lockThreshold) {
-    pushEntry(state, "terminal", "warning", `Lock incomplete (${Math.round(state.lockProgress)}/${lockThreshold}%). The shot would be optimism, not weaponry.`);
+    const pct = Math.round(state.lockProgress);
+    const hints: string[] = [];
+    if (target) {
+      const snap2 = getContactSnapshot(state, target);
+      if (snap2.distance > TORPEDO_RANGE) hints.push(`close to <${TORPEDO_RANGE}u range`);
+      if (Math.abs(snap2.relativeBearing) > 18) hints.push("turn bow toward target");
+      if (state.player.battery < 45) hints.push("battery low — fire control degraded");
+      if (state.player.stress > 60) hints.push("stress causing lock drift");
+    }
+    const fix = hints.length > 0 ? ` [${hints.join(" | ")}]` : "";
+    pushEntry(state, "terminal", "warning", `Lock incomplete (${pct}/${lockThreshold}%).${fix}`);
     return;
   }
-
-  const target = state.contacts.find((contact) => contact.id === state.targetId);
 
   if (!target || !target.alive) {
     pushEntry(state, "terminal", "warning", "Target solution collapsed. Acquire again.");
@@ -1594,6 +1812,19 @@ function fireTorpedo(state: GameState) {
   state.player.noise = clamp(state.player.noise + torpNoise, 0, 100);
   setCue(state, "launch");
 
+  // Create visual torpedo trail on radar
+  const torpTrailDuration = Math.max(3, Math.round(snapshot.distance / 12));
+  state.torpedoTrails.push({
+    id: `torp-${state.tick}-${state.player.torpedoes}`,
+    startX: state.player.x,
+    startY: state.player.y,
+    endX: target.x,
+    endY: target.y,
+    createdTick: state.tick,
+    duration: torpTrailDuration,
+    hit: target.type !== "mimic",
+  });
+
   // Mimic: torpedo passes through, reveals true form
   if (target.type === "mimic") {
     state.sessionFlags[`mimic-revealed-${target.id}`] = true;
@@ -1607,6 +1838,7 @@ function fireTorpedo(state: GameState) {
   }
 
   target.hp -= torpDamage;
+  setCue(state, "explosion");
 
   if (target.hp <= 0) {
     target.alive = false;
@@ -1627,12 +1859,87 @@ function fireTorpedo(state: GameState) {
     }
 
     pushEntry(state, "terminal", "info", `${target.label} broken apart. The water closed over the evidence.`);
+    setCue(state, "success");
     state.behaviorProfile.killCount++;
     maybeAddEventReaction(state, "first-kill");
     maybeAddNarration(state);
   } else {
     pushEntry(state, "terminal", "warning", `${target.label} damaged but still moving. Finish the conversation.`);
   }
+}
+
+function handleCrewCommand(state: GameState, input: string): boolean {
+  const lower = input.toLowerCase();
+  const roster = state.crewRoster;
+  if (roster.members.length === 0) return false;
+
+  // "r1", "r2", "r3" — resolve dilemma shorthand
+  const resolveMatch = lower.match(/^r(\d)$/);
+  if (resolveMatch && roster.activeDilemma) {
+    const idx = parseInt(resolveMatch[1], 10) - 1;
+    const d = roster.activeDilemma;
+    if (idx >= 0 && idx < d.options.length) {
+      pushEntry(state, "terminal", "info", `> ${d.options[idx].label}`);
+      resolveDilemma(state, idx);
+      state.stationEfficiency = computeStationEfficiency(roster.members);
+    } else {
+      pushEntry(state, "terminal", "warning", `Choose 1-${d.options.length}.`);
+    }
+    return true;
+  }
+
+  // "resolve N"
+  if (lower.startsWith("resolve") && roster.activeDilemma) {
+    const numMatch = lower.match(/(\d)/);
+    if (numMatch) {
+      const idx = parseInt(numMatch[1], 10) - 1;
+      const d = roster.activeDilemma;
+      if (idx >= 0 && idx < d.options.length) {
+        pushEntry(state, "terminal", "info", `> ${d.options[idx].label}`);
+        resolveDilemma(state, idx);
+        state.stationEfficiency = computeStationEfficiency(roster.members);
+      }
+    }
+    return true;
+  }
+
+  // "assign <name> <station>"
+  if (lower.startsWith("assign") || lower.startsWith("transfer")) {
+    const stations: StationId[] = ["sonar", "torpedo", "helm", "reactor", "sickbay"];
+    const member = roster.members.find(
+      (m) => m.alive && lower.includes(m.name.toLowerCase()),
+    );
+    const station = stations.find((s) => lower.includes(s));
+    if (!member) {
+      pushEntry(state, "terminal", "warning", "Specify crew name. Try: assign Vasquez sonar");
+      return true;
+    }
+    if (!station) {
+      pushEntry(state, "terminal", "warning", `Assign ${member.name} to: sonar, torpedo, helm, reactor, sickbay`);
+      return true;
+    }
+    state.crewRoster = reassignCrew(roster, member.id, station);
+    state.stationEfficiency = computeStationEfficiency(state.crewRoster.members);
+    pushEntry(state, "terminal", "info", `${member.name} reassigned to ${station.toUpperCase()}.`);
+    return true;
+  }
+
+  // "rest <name>"
+  if (lower.startsWith("rest") || lower.startsWith("relieve")) {
+    const member = roster.members.find(
+      (m) => m.alive && m.station !== null && lower.includes(m.name.toLowerCase()),
+    );
+    if (!member) {
+      pushEntry(state, "terminal", "warning", "Specify crew name. Try: rest Vasquez");
+      return true;
+    }
+    state.crewRoster = reassignCrew(roster, member.id, null);
+    state.stationEfficiency = computeStationEfficiency(state.crewRoster.members);
+    pushEntry(state, "terminal", "info", `${member.name} pulled off station for rest.`);
+    return true;
+  }
+
+  return false;
 }
 
 function handleTerminalInput(state: GameState, input: string) {
@@ -1642,6 +1949,11 @@ function handleTerminalInput(state: GameState, input: string) {
   }
 
   pushEntry(state, "captain", "info", `> ${trimmed}`);
+
+  // Handle crew commands first (they need dynamic parameter parsing)
+  if (handleCrewCommand(state, trimmed)) {
+    return;
+  }
 
   const result = parseDialogue(trimmed, state);
   if (!result) {
@@ -1721,6 +2033,12 @@ function handleTerminalInput(state: GameState, input: string) {
     case "UNLOCK_LORE":
       addLoreUnlock(state, result.action.lore);
       break;
+    case "REASSIGN_CREW":
+      // Handled by handleCrewCommand pre-processor (needs dynamic params)
+      break;
+    case "RESOLVE_DILEMMA":
+      // Handled by handleCrewCommand pre-processor (needs dynamic params)
+      break;
   }
 }
 
@@ -1744,13 +2062,16 @@ function applyDepthTransition(state: GameState, newDepth: DepthBand) {
 
   if (newDepth === "surface") {
     pushEntry(state, "terminal", "warning", `Surfacing. ${metres}m. We are exposed — destroyers will see us.`);
+    setCue(state, "ballast");
   } else if (newDepth === "periscope") {
     pushEntry(state, "terminal", "info", `Periscope depth. ${metres}m. Sonar degraded by surface noise.`);
+    setCue(state, "ballast");
   } else if (newDepth === "deep") {
     pushEntry(state, "terminal", "info", `Standard depth. ${metres}m. ${goingDeeper ? "Below the thermocline — surface contacts harder to track." : "Rising above crush depth. Hull pressure normalizing."}`);
+    setCue(state, "ballast");
   } else if (newDepth === "abyss") {
     pushEntry(state, "terminal", "alert", `Crush depth. ${metres}m. Hull under extreme pressure. Battery drain and hull stress increasing.`);
-    setCue(state, "damage");
+    setCue(state, "ballast");
   }
 
   // Crossing the thermocline is audible to nearby enemies
@@ -1877,12 +2198,45 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       updateEnemyAI(next);
       moveContacts(next);
       updateResources(next);
+      updateCrewTick(next);
       applyPassiveSightings(next);
+      checkProximityAlert(next);
       updateLock(next);
       resolveDepthCharges(next);
+      // Expire finished torpedo trails
+      next.torpedoTrails = next.torpedoTrails.filter(
+        (t) => next.tick - t.createdTick <= t.duration + 3,
+      );
       resolveHazards(next);
       maybeAddNarration(next);
       maybeAddAmbientNarration(next);
+      {
+        const crewRng = createRng(next.seed + next.tick * 97);
+        checkCrewEvents(next, crewRng);
+        // Surface active dilemma to comms log + brief terminal alert
+        if (next.crewRoster.activeDilemma && !next.sessionFlags[`dilemma-shown-${next.crewRoster.activeDilemma.id}-${next.crewRoster.activeDilemma.tick}`]) {
+          const d = next.crewRoster.activeDilemma;
+          next.sessionFlags[`dilemma-shown-${d.id}-${d.tick}`] = true;
+          // Add to comms log
+          const member = next.crewRoster.members.find((m) => m.id === d.crewId);
+          next.crewRoster.commsLog.push({
+            id: `dilemma-${d.id}-${d.tick}`,
+            speaker: member?.alive ? "crew" : "orpheus",
+            crewName: member?.alive ? member.name : "ORPHEUS",
+            text: d.text,
+            tick: next.tick,
+            options: d.options.map((o) => ({
+              label: o.label,
+              responseText: o.label,
+              effect: o.effect,
+            })),
+          });
+          // Brief terminal notification
+          pushEntry(next, "terminal", d.urgent ? "alert" : "warning",
+            `[CREW COMMS] ${member?.name ?? "Unknown"}: ${d.text.slice(0, 60)}${d.text.length > 60 ? "..." : ""}`);
+        }
+      }
+      maybeForceMonsterSpawn(next);
       updateBehaviorTicks(next);
       resolveVictory(next);
       resolveDepletion(next);
@@ -1933,6 +2287,30 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     case "UNLOCK_LORE":
       addLoreUnlock(next, action.lore);
       return next;
+    case "REASSIGN_CREW": {
+      const member = next.crewRoster.members.find((m) => m.id === action.crewId);
+      if (member && member.alive) {
+        next.crewRoster = reassignCrew(next.crewRoster, action.crewId, action.station);
+        next.stationEfficiency = computeStationEfficiency(next.crewRoster.members);
+        const stationLabel = action.station ? action.station.toUpperCase() : "rest";
+        pushEntry(next, "terminal", "info", `${member.name} reassigned to ${stationLabel}.`);
+      }
+      return next;
+    }
+    case "RESOLVE_DILEMMA": {
+      if (next.crewRoster.activeDilemma) {
+        resolveDilemmaViaComms(next, action.optionIndex);
+      }
+      return next;
+    }
+    case "CREW_COMMS_START": {
+      startCrewConversation(next, action.crewId);
+      return next;
+    }
+    case "CREW_COMMS_RESPOND": {
+      respondToCrewConversation(next, action.optionIndex);
+      return next;
+    }
     default:
       return next;
   }
