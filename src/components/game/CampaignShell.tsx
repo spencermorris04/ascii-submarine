@@ -22,7 +22,8 @@ import {
   saveUnlockRecord,
 } from "@/lib/game/storage";
 import { getUnlockedEntries } from "@/lib/game/campaign/codex";
-import type { CampaignAction, CampaignState, UpgradeId } from "@/lib/game/types";
+import type { CampaignAction, CampaignState, CrewMember, RunState, StationId, UpgradeId } from "@/lib/game/types";
+import { deriveCondition, recruitCost, TRAIT_DESCRIPTIONS } from "@/lib/game/crew";
 
 // ─── Boot Sequence Lines ──────────────────────────────────────────────────────
 
@@ -355,6 +356,113 @@ function CampaignMap({
 
 // ─── Loadout Screen ──────────────────────────────────────────────────────────
 
+// ─── Crew Roster Panel (used in Loadout screen) ─────────────────────────────
+
+const STATION_OPTIONS: (StationId | null)[] = ["sonar", "torpedo", "helm", "reactor", "sickbay", null];
+
+function CrewRosterPanel({
+  crew,
+  recruitPool,
+  salvage,
+  onAction,
+}: {
+  crew: CrewMember[];
+  recruitPool: CrewMember[];
+  salvage: number;
+  onAction: (a: CampaignAction) => void;
+}) {
+  const aliveCrew = crew.filter((m) => m.alive);
+
+  return (
+    <div className={styles.crewSection}>
+      <div className={styles.crewHeader}>Crew Roster ({aliveCrew.length}/{crew.length})</div>
+
+      <div className={styles.crewGrid}>
+        {crew.map((member) => {
+          const condition = deriveCondition(member);
+          const isDead = !member.alive;
+
+          return (
+            <div
+              key={member.id}
+              className={isDead ? styles.crewCardDead : condition === "healthy" ? styles.crewCard : styles.crewCardWarn}
+            >
+              <div className={styles.crewName}>
+                {member.name}
+                {isDead && " [KIA]"}
+              </div>
+              <div className={styles.crewInfo}>
+                {member.role} • {member.trait}
+                <span className={styles.crewTraitHint} title={TRAIT_DESCRIPTIONS[member.trait]}>?</span>
+              </div>
+              <div className={styles.crewStats}>
+                sk:{member.skill} fat:{Math.round(member.fatigue)} mor:{Math.round(member.morale)}
+                {member.injury > 0 && ` inj:${Math.round(member.injury)}`}
+              </div>
+              {!isDead && (
+                <div className={styles.crewStation}>
+                  <select
+                    value={member.station ?? "rest"}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const station = val === "rest" ? null : (val as StationId);
+                      onAction({ type: "ASSIGN_CREW", crewId: member.id, station });
+                    }}
+                  >
+                    <option value="rest">Rest</option>
+                    {STATION_OPTIONS.filter((s) => s !== null).map((s) => (
+                      <option key={s} value={s}>{s!.toUpperCase()}</option>
+                    ))}
+                  </select>
+                  <button
+                    className={styles.btnSmall}
+                    type="button"
+                    onClick={() => onAction({ type: "DISMISS_CREW", crewId: member.id })}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Recruitment */}
+      {recruitPool.length > 0 && (
+        <div className={styles.recruitSection}>
+          <div className={styles.crewHeader}>Available Recruits</div>
+          <div className={styles.crewGrid}>
+            {recruitPool.map((recruit) => {
+              const cost = recruitCost(recruit);
+              const canAfford = salvage >= cost;
+              const atCap = aliveCrew.length >= 8;
+
+              return (
+                <div key={recruit.id} className={canAfford && !atCap ? styles.crewCard : styles.crewCardDisabled}>
+                  <div className={styles.crewName}>{recruit.name}</div>
+                  <div className={styles.crewInfo}>
+                    {recruit.role} • {recruit.trait}
+                  </div>
+                  <div className={styles.crewStats}>sk:{recruit.skill}</div>
+                  <button
+                    className={styles.btnSmall}
+                    type="button"
+                    disabled={!canAfford || atCap}
+                    onClick={() => onAction({ type: "RECRUIT_CREW", crewId: recruit.id })}
+                  >
+                    Recruit ({cost} salvage)
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function LoadoutScreen({
   state,
   onAction,
@@ -437,6 +545,9 @@ function LoadoutScreen({
             <span className={styles.statValue}>{run.loadout.decoyCount}</span>
           </div>
         </div>
+
+        {/* ── Crew Roster ── */}
+        <CrewRosterPanel crew={run.crew} recruitPool={run.recruitPool} salvage={run.salvage} onAction={onAction} />
       </div>
 
       <div className={styles.panelFooter}>
@@ -509,6 +620,22 @@ function DebriefScreen({
           <span>Salvage Earned</span>
           +{debrief.salvageEarned}
         </div>
+
+        {/* Crew casualties */}
+        {(debrief.crewLost.length > 0 || debrief.crewInjured.length > 0) && (
+          <div className={styles.crewDebrief}>
+            {debrief.crewLost.length > 0 && (
+              <div className={styles.crewLost}>
+                KIA: {debrief.crewLost.join(", ")}
+              </div>
+            )}
+            {debrief.crewInjured.length > 0 && (
+              <div className={styles.crewInjuredLabel}>
+                Injured: {debrief.crewInjured.join(", ")}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className={styles.panelFooter}>
@@ -667,7 +794,7 @@ function VictoryScreen({
 export function CampaignShell() {
   const [state, dispatch] = useReducer(campaignReducer, undefined, createInitialCampaignState);
   const hasLoadedRef = useRef(false);
-  const savedRunRef = useRef<import("@/lib/game/types").RunState | null>(null);
+  const [savedRun, setSavedRun] = useState<RunState | null>(() => loadCampaignRun());
   const [showDerez, setShowDerez] = useState(true);
   const [showBoot, setShowBoot] = useState(false);
   const [bootTarget, setBootTarget] = useState<CampaignAction | null>(null);
@@ -685,9 +812,14 @@ export function CampaignShell() {
   // Load unlocks and saved run on mount
   useEffect(() => {
     dispatch({ type: "LOAD_CAMPAIGN_UNLOCKS", unlocks: loadUnlockRecord() });
-    savedRunRef.current = loadCampaignRun();
     hasLoadedRef.current = true;
   }, []);
+
+  const handleResume = useCallback(() => {
+    if (!savedRun) return;
+    dispatch({ type: "RESUME_RUN", run: savedRun });
+    setSavedRun(null);
+  }, [savedRun]);
 
   // Save unlocks when they change
   useEffect(() => {
@@ -740,10 +872,7 @@ export function CampaignShell() {
       {state.screen === "title" && (
         <TitleScreen
           onAction={handleAction}
-          onResume={savedRunRef.current ? () => {
-            dispatch({ type: "RESUME_RUN", run: savedRunRef.current! });
-            savedRunRef.current = null;
-          } : null}
+          onResume={savedRun ? handleResume : null}
           lore={state.unlockRecord.lore}
           endings={state.unlockRecord.endings}
         />
