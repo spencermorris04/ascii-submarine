@@ -17,6 +17,14 @@ export function calculateDebrief(state: GameState, zone: ZoneTemplate): DebriefR
 
   const salvageEarned = killSalvage + stealthBonus + speedBonus + hullBonus;
 
+  // Crew casualties
+  const crewLost = state.crewRoster.members
+    .filter((m) => !m.alive)
+    .map((m) => m.name);
+  const crewInjured = state.crewRoster.members
+    .filter((m) => m.alive && m.injury > 0)
+    .map((m) => m.name);
+
   return {
     zoneName: zone.name,
     ending,
@@ -27,5 +35,7 @@ export function calculateDebrief(state: GameState, zone: ZoneTemplate): DebriefR
     ticksElapsed: tick,
     salvageEarned,
     corruptionGained: zone.corruptionGain,
+    crewLost,
+    crewInjured,
   };
 }
