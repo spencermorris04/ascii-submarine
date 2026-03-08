@@ -3,7 +3,15 @@
     "allow": [
       "Bash(npx tsc --noEmit)",
       "Bash(npm test)",
-      "Bash(npm run build)"
+      "Bash(npm run build)",
+      "Bash(npm run test)",
+      "Bash(npx vitest run)",
+      "Bash(grep -l \"test\\\\|spec\" /c/Users/NewOwner/Documents/ascii-submarine/src/lib/game/*.ts)",
+      "Bash(npx next build)",
+      "Bash(grep -n \"case ''TICK'':\\\\|case ''TERMINAL_INPUT'':\" \"c:/Users/NewOwner/Documents/ascii-submarine/src/lib/game/engine.ts\")",
+      "Bash(node -e \":*)",
+      "Bash(npx vitest run src/lib/game/engine.test.ts)",
+      "Bash(npx vitest run --reporter=verbose)"
     ]
   }
 }
