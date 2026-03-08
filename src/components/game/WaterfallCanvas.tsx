@@ -37,7 +37,7 @@ export function WaterfallCanvas({ state, width, height }: WaterfallCanvasProps) 
   const BUFFER_ROWS = 256;
 
   // Init buffer
-  if (!bufferRef.current) {
+  if (bufferRef.current === null) {
     bufferRef.current = createWaterfallBuffer(BUFFER_ROWS);
   }
 
