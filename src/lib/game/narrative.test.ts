@@ -51,6 +51,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     },
     contacts: [],
     depthCharges: [],
+    torpedoTrails: [],
     objective: {
       requiredSubs: 2,
       requiredBoats: 1,
@@ -80,6 +81,8 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     previousDepth: "deep",
     corruption: 0,
     behaviorProfile: { ...DEFAULT_BEHAVIOR_PROFILE },
+    crewRoster: { members: [], activeDilemma: null, lastEventTick: -100, commsLog: [], activeConvoCrewId: null },
+    stationEfficiency: { sonar: 1, weapons: 1, helm: 1, reactor: 1, sickbay: 0 },
     ...overrides,
   };
 }
