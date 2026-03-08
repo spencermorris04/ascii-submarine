@@ -7,7 +7,9 @@ import type {
   IntentKind,
   EntityRef,
   ParsedCommand,
+  StationId,
 } from "./types";
+import { crewStatusSummary, crewMemberDetail } from "./crew";
 import {
   generateNarrativeStatus,
   generateCaptainsLog,
@@ -67,6 +69,13 @@ const VERB_MAP: Record<string, string> = {
   tell: "ask",
   what: "question", who: "question", why: "question", how: "question", when: "question",
   are: "question", is: "question",
+  // crew management
+  assign: "assign", transfer: "assign", move: "assign",
+  rest: "rest", relieve: "rest",
+  roster: "roster",
+  resolve: "resolve", choose: "resolve",
+  recruit: "recruit", hire: "recruit",
+  dismiss: "dismiss",
   // inner voice / reflection
   think: "think", reflect: "think", feel: "think", ponder: "think",
   log: "log", journal: "log", record: "log",
@@ -427,9 +436,28 @@ export const dialogueRules: DialogueRule[] = [
     verbs: ["fire"],
     tone: "info",
     responseFactory: ({ state }) => {
-      if (!state.targetId) return ["No target locked. Ping, then lock, then fire."];
+      if (!state.targetId) return ["No target locked. Ping to reveal contacts, then L to lock, then F to fire."];
       if (state.player.torpedoes === 0) return ["Tubes are empty. Nothing left to throw."];
-      if (state.lockProgress < 100) return [`Lock at ${Math.round(state.lockProgress)}%. Hold on — not ready.`];
+      const tType = state.loadoutMods.torpedoType;
+      const threshold = tType === "guided" ? 70 : 100;
+      if (state.lockProgress < threshold) {
+        const pct = Math.round(state.lockProgress);
+        const hints: string[] = [];
+        const t = state.contacts.find((c) => c.id === state.targetId);
+        if (t) {
+          const dx = t.x - state.player.x;
+          const dy = t.y - state.player.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 72) hints.push("close range");
+          const brg = Math.atan2(dy, dx) * (180 / Math.PI);
+          const rel = ((brg - state.player.heading + 540) % 360) - 180;
+          if (Math.abs(rel) > 18) hints.push("align bearing");
+          if (state.player.battery < 45) hints.push("raise battery");
+          if (state.player.stress > 60) hints.push("reduce stress");
+        }
+        const fix = hints.length > 0 ? ` Try: ${hints.join(", ")}.` : "";
+        return [`Lock at ${pct}/${threshold}%. Not ready.${fix}`];
+      }
       return ["Weapon away. Running hot.", "Firing solution confirmed. Impact pending."];
     },
     action: { type: "FIRE" },
@@ -1642,6 +1670,99 @@ export const dialogueRules: DialogueRule[] = [
   },
 
   // ══════════════════════════════════════════════════════════════════════════════
+  // PRIORITY 55: Crew Management
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  {
+    id: "crew-status",
+    priority: 55,
+    verbs: ["roster", "status"],
+    nouns: ["crew"],
+    tone: "info",
+    responseFactory: ({ state }) => {
+      if (state.crewRoster.members.length === 0) return ["No crew roster active. Standalone mode."];
+      return ["Crew status:", ...crewStatusSummary(state.crewRoster)];
+    },
+  },
+
+  {
+    id: "crew-status-keyword",
+    priority: 54,
+    keywords: ["crew", "roster", "crew status"],
+    intents: ["query-status", "action"],
+    tone: "info",
+    responseFactory: ({ state }) => {
+      if (state.crewRoster.members.length === 0) return ["No crew roster active."];
+      return ["Crew status:", ...crewStatusSummary(state.crewRoster)];
+    },
+  },
+
+  {
+    id: "crew-assign",
+    priority: 56,
+    verbs: ["assign"],
+    tone: "info",
+    responseFactory: ({ state, command }) => {
+      if (state.crewRoster.members.length === 0) return ["No crew to assign."];
+      const raw = command.raw.toLowerCase();
+      // Parse: assign <name> <station>
+      const stations: StationId[] = ["sonar", "torpedo", "helm", "reactor", "sickbay"];
+      const member = state.crewRoster.members.find(
+        (m) => m.alive && raw.includes(m.name.toLowerCase()),
+      );
+      const station = stations.find((s) => raw.includes(s));
+      if (!member) return ["Specify crew name. Try: assign Vasquez sonar"];
+      if (!station) return [`Assign ${member.name} to which station? Options: sonar, torpedo, helm, reactor, sickbay`];
+      return [`Reassigning ${member.name} to ${station.toUpperCase()}.`];
+    },
+    action: { type: "REASSIGN_CREW", crewId: "", station: null },
+  },
+
+  {
+    id: "crew-rest",
+    priority: 56,
+    verbs: ["rest"],
+    tone: "info",
+    responseFactory: ({ state, command }) => {
+      if (state.crewRoster.members.length === 0) return ["No crew roster active."];
+      const raw = command.raw.toLowerCase();
+      const member = state.crewRoster.members.find(
+        (m) => m.alive && raw.includes(m.name.toLowerCase()),
+      );
+      if (!member) return ["Specify crew name. Try: rest Vasquez"];
+      return [`${member.name} pulled off station for rest.`];
+    },
+    action: { type: "REASSIGN_CREW", crewId: "", station: null },
+  },
+
+  {
+    id: "crew-resolve-dilemma",
+    priority: 58,
+    verbs: ["resolve"],
+    tone: "info",
+    responseFactory: ({ state, command }) => {
+      if (!state.crewRoster.activeDilemma) return ["No active dilemma to resolve."];
+      const raw = command.raw.toLowerCase();
+      const match = raw.match(/[r]?(\d)/);
+      if (!match) return ["Choose an option: r1, r2, r3"];
+      return ["Decision noted."];
+    },
+    action: { type: "RESOLVE_DILEMMA", optionIndex: 0 },
+  },
+
+  {
+    id: "crew-resolve-shorthand",
+    priority: 59,
+    keywords: ["r1", "r2", "r3"],
+    tone: "info",
+    responseFactory: ({ state, command }) => {
+      if (!state.crewRoster.activeDilemma) return ["No active dilemma."];
+      return ["Decision noted."];
+    },
+    action: { type: "RESOLVE_DILEMMA", optionIndex: 0 },
+  },
+
+  // ══════════════════════════════════════════════════════════════════════════════
   // PRIORITY 30: Help
   // ══════════════════════════════════════════════════════════════════════════════
 
@@ -1669,11 +1790,31 @@ export interface DialogueResult {
 }
 
 const FALLBACK_POOL = [
-  "That phrase does not match any known command. Try: help",
-  "I caught the shape but not the skeleton. Try: ask about [topic] or ping.",
-  "Unknown input. Try: help",
-  "Blunter words. The machinery here is old.",
-  "I don't have a match for that. Try: status, where, ask about war, ask about orpheus.",
+  "The console swallowed that whole. It didn't even flinch.",
+  "Nothing happened. That's usually how it starts.",
+  "Command not found. But something heard you type it.",
+  "Invalid input. The cursor blinked twice — was that a reply?",
+  "That word echoed longer than it should have. Try: help",
+  "Unrecognized. The ship logs everything, though. Everything.",
+  "No match. The deep doesn't forget what you've asked for.",
+  "I don't know that one. Neither did the last captain.",
+  "The system shrugged. Systems don't shrug. Try: help",
+  "Not a valid command. The hydrophone picked it up anyway.",
+  "Syntax error. Or maybe the ocean just doesn't want you to do that.",
+  "Unknown input. The pressure gauge twitched when you typed it.",
+  "That command doesn't exist. Yet.",
+  "Nothing to execute. The dark water outside shifted slightly.",
+  "Unrecognized phrase. The crew pretends they didn't hear it.",
+  "No such command. The hull groaned in what might have been agreement.",
+  "Invalid. Don't worry — the black box recorded it for whoever finds us.",
+  "Command unknown. Something in the sonar feed paused when you said that.",
+  "That's not in the manual. The manual has been wrong before.",
+  "The terminal ate your words. It looked... grateful.",
+  "Nothing matched. The depth gauge dropped a pixel. Probably nothing.",
+  "Unrecognized. The lights dimmed for a moment. Coincidence.",
+  "I don't understand. The thing outside might, though.",
+  "Error: command not found. The silence after felt... attentive.",
+  "Try again. Or don't. The ocean is patient.",
 ];
 
 export function parseDialogue(input: string, state: GameState): DialogueResult | null {
