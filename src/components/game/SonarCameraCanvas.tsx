@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { GameState, Contact } from "@/lib/game/types";
 import { getContactSnapshot, PING_RANGE } from "@/lib/game/engine";
 import { terrainSDF3D } from "@/lib/game/terrain";
@@ -17,6 +17,8 @@ const MARCH_STEPS = 64;
 const MARCH_MIN = 0.4;
 const PROJ_K = 1100; // Projection constant for tunnel geometry
 const FLOOR_CEIL_STEPS = 12; // Samples along ray for floor/ceiling rendering
+const SCAN_NEAR = 4;
+const LATERAL_SAMPLES = 72;
 
 // ─── Bayer 4×4 ordered dithering (normalized -0.5 … +0.5) ───────────────────
 
@@ -166,6 +168,55 @@ function bufLine(
   }
 }
 
+function bufDepthPoint(
+  buf: Float32Array,
+  zbuf: Float32Array,
+  w: number,
+  h: number,
+  x: number,
+  y: number,
+  z: number,
+  val: number,
+) {
+  const xi = Math.round(x);
+  const yi = Math.round(y);
+  if (xi < 0 || xi >= w || yi < 0 || yi >= h) return;
+  const idx = yi * w + xi;
+  if (z <= zbuf[idx] + 0.35) {
+    if (z < zbuf[idx]) zbuf[idx] = z;
+    buf[idx] = Math.max(buf[idx], val);
+  }
+}
+
+function bufDepthLine(
+  buf: Float32Array,
+  zbuf: Float32Array,
+  w: number,
+  h: number,
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  val: number,
+) {
+  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    bufDepthPoint(
+      buf,
+      zbuf,
+      w,
+      h,
+      x0 + (x1 - x0) * t,
+      y0 + (y1 - y0) * t,
+      z0 + (z1 - z0) * t,
+      val,
+    );
+  }
+}
+
 /** Scanline-fill a polygon into brightness buffer */
 function bufFillPoly(
   buf: Float32Array, w: number, h: number,
@@ -231,12 +282,12 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
   const snapImgRef = useRef<ImageData | null>(null);
   const flashRef = useRef(0);
   const lastTickRef = useRef(-1);
-  const tickTimeRef = useRef(performance.now());
+  const tickTimeRef = useRef(0);
 
-  if (state.tick !== lastTickRef.current) {
+  useEffect(() => {
     lastTickRef.current = state.tick;
     tickTimeRef.current = performance.now();
-  }
+  }, [state.tick]);
 
   useLayoutEffect(() => {
     const cvs = canvasRef.current;
@@ -276,6 +327,24 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
       const horizon = Math.floor(INT_H * ({ surface: 0.45, periscope: 0.42, deep: 0.50, abyss: 0.55 }[depth]));
       // Tunnel tightness (how much floor/ceiling close in)
       const tightness = { surface: 0, periscope: 0.15, deep: 0.6, abyss: 1.0 }[depth];
+      const projK = ({ surface: 76, periscope: 84, deep: 94, abyss: 104 }[depth]);
+      const vertScale = ({ surface: 0.34, periscope: 0.46, deep: 0.58, abyss: 0.64 }[depth]);
+      const fwdX = Math.cos(hRad);
+      const fwdY = Math.sin(hRad);
+      const rightX = -Math.sin(hRad);
+      const rightY = Math.cos(hRad);
+      const zbuf = new Float32Array(INT_W * INT_H);
+      zbuf.fill(Number.POSITIVE_INFINITY);
+
+      const projectPoint3D = (x: number, y: number, z: number) => {
+        if (z <= 1 || z > VIEW_DIST + 6) return null;
+        const scale = projK / z;
+        return {
+          x: INT_W * 0.5 + x * scale,
+          y: horizon - y * scale,
+          scale,
+        };
+      };
 
       for (let col = 0; col < INT_W; col++) {
         const frac = col / INT_W - 0.5;
@@ -439,6 +508,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
               buf[row * INT_W + col] = Math.max(buf[row * INT_W + col], bright * 0.25 * (1 - ff) * tex);
             }
           }
+
           if (hasCeiling) {
             const scatter = Math.min(6, Math.floor(bright * 8));
             for (let row = wallTop - 1; row >= Math.max(ceilLine, wallTop - scatter); row--) {
@@ -457,6 +527,150 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
         }
       }
 
+      // 1b. Slice-built 3D shell overlay
+      type Slice = {
+        z: number;
+        center: number;
+        halfWidth: number;
+        top: number;
+        bottom: number;
+      };
+      type RingPoint = { z: number; sx: number; sy: number };
+      type RingSlice = { top: RingPoint[]; bottom: RingPoint[]; left: RingPoint; right: RingPoint; center: RingPoint };
+
+      const slices: Slice[] = [];
+      const sliceCount = depth === "abyss" ? 24 : depth === "deep" ? 28 : 26;
+      const ringSegments = 13;
+
+      for (let step = 0; step < sliceCount; step++) {
+        const t = step / Math.max(1, sliceCount - 1);
+        const z = SCAN_NEAR + Math.pow(t, 1.28) * (VIEW_DIST - SCAN_NEAR);
+        const sampleSpan = Math.max(12, Math.tan(FOV_RAD * 0.5) * z * 1.3);
+        const inside: boolean[] = [];
+        const laterals: number[] = [];
+
+        for (let i = 0; i < LATERAL_SAMPLES; i++) {
+          const lateral = -sampleSpan + (i / Math.max(1, LATERAL_SAMPLES - 1)) * sampleSpan * 2;
+          laterals.push(lateral);
+          const wx = px + fwdX * z + rightX * lateral;
+          const wy = py + fwdY * z + rightY * lateral;
+          inside.push(terrainSDF3D(wx, wy, depth) <= 0);
+        }
+
+        let bestStart = -1;
+        let bestEnd = -1;
+        let bestScore = -Infinity;
+        let spanStart = -1;
+        for (let i = 0; i < LATERAL_SAMPLES; i++) {
+          if (inside[i] && spanStart === -1) spanStart = i;
+          if ((!inside[i] || i === LATERAL_SAMPLES - 1) && spanStart !== -1) {
+            const spanEnd = inside[i] && i === LATERAL_SAMPLES - 1 ? i : i - 1;
+            const left = laterals[spanStart];
+            const right = laterals[spanEnd];
+            const score = (right - left) - Math.abs((left + right) * 0.5) * 0.55;
+            if (score > bestScore) {
+              bestScore = score;
+              bestStart = spanStart;
+              bestEnd = spanEnd;
+            }
+            spanStart = -1;
+          }
+        }
+        if (bestStart < 0 || bestEnd < bestStart) continue;
+
+        const left = laterals[bestStart];
+        const right = laterals[bestEnd];
+        const center = (left + right) * 0.5;
+        const halfWidth = Math.max(3, (right - left) * 0.5);
+        const seed = Math.floor((px + center) * 0.9) * 37 + Math.floor((py + z) * 0.7) * 83 + step * 101;
+        const chamberClamp = Math.min(32, 5 + halfWidth * 0.62);
+        const top = chamberClamp * (0.92 + 0.14 * hash(seed + 11)) * vertScale;
+        const bottom = chamberClamp * (0.78 + 0.18 * hash(seed + 23)) * vertScale;
+        slices.push({ z, center, halfWidth, top, bottom });
+      }
+
+      const rings: RingSlice[] = [];
+      for (const slice of slices) {
+        const topPts: RingPoint[] = [];
+        const bottomPts: RingPoint[] = [];
+        for (let i = 0; i < ringSegments; i++) {
+          const u = i / Math.max(1, ringSegments - 1) * 2 - 1;
+          const arc = Math.sqrt(Math.max(0, 1 - u * u));
+          const x = slice.center + slice.halfWidth * u;
+          const topProj = projectPoint3D(x, slice.top * arc, slice.z);
+          const bottomProj = projectPoint3D(x, -slice.bottom * arc, slice.z);
+          if (!topProj || !bottomProj) continue;
+          topPts.push({ z: slice.z, sx: topProj.x, sy: topProj.y });
+          bottomPts.push({ z: slice.z, sx: bottomProj.x, sy: bottomProj.y });
+        }
+        if (topPts.length < 2 || bottomPts.length < 2) continue;
+        const centerProj = projectPoint3D(slice.center, 0, slice.z);
+        if (!centerProj) continue;
+        rings.push({
+          top: topPts,
+          bottom: bottomPts,
+          left: { z: slice.z, sx: topPts[0].sx, sy: (topPts[0].sy + bottomPts[0].sy) * 0.5 },
+          right: { z: slice.z, sx: topPts[topPts.length - 1].sx, sy: (topPts[topPts.length - 1].sy + bottomPts[bottomPts.length - 1].sy) * 0.5 },
+          center: { z: slice.z, sx: centerProj.x, sy: centerProj.y },
+        });
+      }
+
+      for (let i = rings.length - 1; i >= 0; i--) {
+        const ring = rings[i];
+        const distFade = 1 - Math.min(1, ring.center.z / VIEW_DIST);
+        const archBright = 0.14 + distFade * 0.16;
+        const fillBright = 0.03 + distFade * 0.05;
+
+        for (let j = 1; j < ring.top.length; j++) {
+          bufDepthLine(buf, zbuf, INT_W, INT_H, ring.top[j - 1].sx, ring.top[j - 1].sy, ring.top[j - 1].z, ring.top[j].sx, ring.top[j].sy, ring.top[j].z, archBright);
+          bufDepthLine(buf, zbuf, INT_W, INT_H, ring.bottom[j - 1].sx, ring.bottom[j - 1].sy, ring.bottom[j - 1].z, ring.bottom[j].sx, ring.bottom[j].sy, ring.bottom[j].z, archBright * 0.85);
+        }
+
+        for (let j = 0; j < ring.top.length; j += 2) {
+          bufDepthLine(buf, zbuf, INT_W, INT_H, ring.top[j].sx, ring.top[j].sy, ring.top[j].z, ring.bottom[j].sx, ring.bottom[j].sy, ring.bottom[j].z, fillBright);
+        }
+
+        if (i < rings.length - 1) {
+          const nearRing = rings[i];
+          const farRing = rings[i + 1];
+          const ribCount = Math.min(nearRing.top.length, farRing.top.length);
+          for (let j = 0; j < ribCount; j++) {
+            const ribBright = 0.05 + distFade * 0.08 - Math.abs(j / Math.max(1, ribCount - 1) - 0.5) * 0.03;
+            bufDepthLine(buf, zbuf, INT_W, INT_H, nearRing.top[j].sx, nearRing.top[j].sy, nearRing.top[j].z, farRing.top[j].sx, farRing.top[j].sy, farRing.top[j].z, ribBright);
+            bufDepthLine(buf, zbuf, INT_W, INT_H, nearRing.bottom[j].sx, nearRing.bottom[j].sy, nearRing.bottom[j].z, farRing.bottom[j].sx, farRing.bottom[j].sy, farRing.bottom[j].z, ribBright * 0.9);
+          }
+
+          for (const wallKey of ["left", "right"] as const) {
+            const nearTop = wallKey === "left" ? nearRing.top[0] : nearRing.top[nearRing.top.length - 1];
+            const nearBottom = wallKey === "left" ? nearRing.bottom[0] : nearRing.bottom[nearRing.bottom.length - 1];
+            const farTop = wallKey === "left" ? farRing.top[0] : farRing.top[farRing.top.length - 1];
+            const farBottom = wallKey === "left" ? farRing.bottom[0] : farRing.bottom[farRing.bottom.length - 1];
+            for (let v = 0; v <= 5; v++) {
+              const tv = v / 5;
+              const nearY = nearTop.sy * (1 - tv) + nearBottom.sy * tv;
+              const farY = farTop.sy * (1 - tv) + farBottom.sy * tv;
+              const nearX = wallKey === "left" ? nearRing.left.sx : nearRing.right.sx;
+              const farX = wallKey === "left" ? farRing.left.sx : farRing.right.sx;
+              bufDepthLine(buf, zbuf, INT_W, INT_H, nearX, nearY, nearRing.center.z, farX, farY, farRing.center.z, 0.04 + distFade * 0.05);
+            }
+          }
+        }
+
+        const hazeRadius = Math.max(1, Math.round((ring.top[ring.top.length - 1].sx - ring.top[0].sx) * 0.45));
+        for (let dx = -hazeRadius; dx <= hazeRadius; dx += 2) {
+          bufDepthPoint(
+            buf,
+            zbuf,
+            INT_W,
+            INT_H,
+            ring.center.sx + dx,
+            ring.center.sy + Math.sin(dx * 0.3 + tick * 0.1) * 1.2,
+            ring.center.z + 0.1,
+            0.018 + distFade * 0.028,
+          );
+        }
+      }
+
       // ── 2. Contacts ───────────────────────────────────────────────────────
       for (const c of state.contacts) {
         if (!c.alive) continue;
@@ -472,15 +686,30 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
         if (!sn.visible && !monClose && !surfVis && !echoVis && !wormVis && !choirVis && !mimicVis && !decoyVis) continue;
         if (sn.distance > VIEW_DIST) continue;
 
-        const xN = sn.relativeBearing / (FOV_DEG / 2);
-        if (Math.abs(xN) > 1.15) continue;
+        const bearingRad = (sn.relativeBearing * Math.PI) / 180;
+        const forwardDist = Math.cos(bearingRad) * sn.distance;
+        const lateralDist = Math.sin(bearingRad) * sn.distance;
+        if (forwardDist <= SCAN_NEAR * 0.6) continue;
+        const proj = projectPoint3D(lateralDist, 0, forwardDist);
+        if (!proj) continue;
 
-        const sx = Math.round((xN * 0.48 + 0.5) * INT_W);
-        const sy = Math.round(INT_H * 0.48);
-        const sc = Math.max(0.3, Math.min(3, 25 / Math.max(5, sn.distance)));
-        const br = Math.max(0.2, 1 - sn.distance / VIEW_DIST * 0.6);
+        const sc = Math.max(0.28, Math.min(3.1, proj.scale * 0.18));
+        const br = Math.max(0.24, 0.95 - sn.distance / VIEW_DIST * 0.42);
 
-        drawContact(buf, c, state, sx, sy, sc, br, tick);
+        drawContact(buf, c, state, Math.round(proj.x), Math.round(proj.y), sc, br, tick);
+        bufDepthLine(
+          buf,
+          zbuf,
+          INT_W,
+          INT_H,
+          proj.x,
+          Math.min(INT_H - 8, proj.y + Math.max(3, sc * 6)),
+          forwardDist + 0.4,
+          proj.x,
+          proj.y,
+          forwardDist,
+          br * 0.22,
+        );
       }
 
       // ── 3. Depth-dependent visual processing ────────────────────────────────
