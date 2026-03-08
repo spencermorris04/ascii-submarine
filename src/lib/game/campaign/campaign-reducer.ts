@@ -3,6 +3,7 @@ import { defaultUnlockRecord, mergeUnlockRecord } from "../storage";
 import type {
   CampaignAction,
   CampaignState,
+  CrewMember,
   GameState,
   RunState,
   UnlockRecord,
@@ -10,10 +11,26 @@ import type {
 import { calculateDebrief } from "./debrief";
 import { buyUpgrade, DEFAULT_LOADOUT } from "./loadout";
 import { getAvailableNextZones, getZoneTemplate, ZONE_GRAPH } from "./zones";
+import {
+  generateStartingCrew,
+  generateRecruitPool,
+  recruitCost,
+  computeStationEfficiency,
+  EMPTY_CREW_ROSTER,
+} from "../crew";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+function createRng(seed: number) {
+  let value = seed >>> 0;
+  return () => {
+    value = (value * 1664525 + 1013904223) >>> 0;
+    return value / 0x100000000;
+  };
+}
+
 function createRun(seed: number): RunState {
+  const rng = createRng(seed + 9973);
   return {
     seed,
     zoneGraph: ZONE_GRAPH,
@@ -23,6 +40,9 @@ function createRun(seed: number): RunState {
     loadout: { ...DEFAULT_LOADOUT },
     salvage: 0,
     corruption: 0,
+    crew: generateStartingCrew(rng),
+    recruitPool: generateRecruitPool(rng, 1),
+    crewLostTotal: 0,
   };
 }
 
@@ -88,6 +108,15 @@ export function campaignReducer(
       );
       // Bridge corruption from campaign run into game state for narrative systems
       mission.corruption = state.run.corruption;
+      // Bridge crew roster into mission
+      mission.crewRoster = {
+        members: state.run.crew.map((c) => ({ ...c })), // deep copy
+        activeDilemma: null,
+        lastEventTick: -100,
+        commsLog: [],
+        activeConvoCrewId: null,
+      };
+      mission.stationEfficiency = computeStationEfficiency(mission.crewRoster.members);
       return {
         ...state,
         screen: "mission",
@@ -121,13 +150,20 @@ export function campaignReducer(
           };
         }
 
-        // Zone completed successfully
+        // Zone completed successfully — persist crew state back
+        const postMissionCrew = nextMission.crewRoster.members.map((m) => ({ ...m }));
+        const newDeaths = postMissionCrew.filter((m) => !m.alive).length -
+          state.run.crew.filter((m) => !m.alive).length;
+        const rng = createRng(state.run.seed + (state.run.zoneDepth + 1) * 4271);
         const updatedRun: RunState = {
           ...state.run,
           completedZones: [...state.run.completedZones, state.run.currentZoneId!],
           zoneDepth: state.run.zoneDepth + 1,
           salvage: state.run.salvage + debrief.salvageEarned,
           corruption: Math.min(100, state.run.corruption + debrief.corruptionGained),
+          crew: postMissionCrew,
+          crewLostTotal: state.run.crewLostTotal + Math.max(0, newDeaths),
+          recruitPool: generateRecruitPool(rng, zone.tier, 2),
         };
 
         // Check if this was the final zone
@@ -210,6 +246,50 @@ export function campaignReducer(
         run: null,
         mission: null,
         lastDebrief: null,
+      };
+    }
+
+    case "ASSIGN_CREW": {
+      if (!state.run) return state;
+      const crew = state.run.crew.map((m) => {
+        if (m.id === action.crewId && m.alive) {
+          return { ...m, station: action.station, ticksSinceRest: action.station ? 0 : m.ticksSinceRest };
+        }
+        // Unassign anyone else at this station
+        if (action.station !== null && m.station === action.station && m.id !== action.crewId) {
+          return { ...m, station: null };
+        }
+        return m;
+      });
+      return { ...state, run: { ...state.run, crew } };
+    }
+
+    case "RECRUIT_CREW": {
+      if (!state.run) return state;
+      const recruit = state.run.recruitPool.find((m) => m.id === action.crewId);
+      if (!recruit) return state;
+      const cost = recruitCost(recruit);
+      if (state.run.salvage < cost) return state;
+      if (state.run.crew.filter((m) => m.alive).length >= 8) return state;
+      return {
+        ...state,
+        run: {
+          ...state.run,
+          crew: [...state.run.crew, { ...recruit }],
+          recruitPool: state.run.recruitPool.filter((m) => m.id !== action.crewId),
+          salvage: state.run.salvage - cost,
+        },
+      };
+    }
+
+    case "DISMISS_CREW": {
+      if (!state.run) return state;
+      return {
+        ...state,
+        run: {
+          ...state.run,
+          crew: state.run.crew.filter((m) => m.id !== action.crewId),
+        },
       };
     }
 
