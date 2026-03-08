@@ -22,7 +22,8 @@ export type Speaker = "terminal" | "system" | "captain";
 
 export type EntryTone = "info" | "warning" | "alert" | "mystery";
 
-export type AudioCue = "ping" | "launch" | "damage" | "monster" | "terminal" | "success" | "depth-charge";
+export type AudioCue = "ping" | "launch" | "damage" | "monster" | "terminal" | "success" | "depth-charge"
+  | "explosion" | "proximity-alert" | "contact-new" | "hull-scrape" | "ballast" | "warning" | "torpedo-incoming";
 
 export type TorpedoType = "standard" | "heavy" | "guided";
 
@@ -103,6 +104,104 @@ export const DEFAULT_BEHAVIOR_PROFILE: BehaviorProfile = {
   lastWarningHeeded: true,
 };
 
+// ─── Crew management types ───────────────────────────────────────────────────
+
+export type CrewRole = "sonar" | "weapons" | "helm" | "engineer" | "medic";
+
+export type StationId = "sonar" | "torpedo" | "helm" | "reactor" | "sickbay";
+
+export type CrewTrait =
+  | "steady"       // slower fatigue gain
+  | "sharp-ears"   // sonar bonus
+  | "cold-blooded" // weapons lock bonus
+  | "quiet-hands"  // noise reduction at helm
+  | "deep-diver"   // less stress at abyss
+  | "faithful"     // corruption resistance
+  | "haunted"      // corruption vulnerability, but starts with high skill
+  | "veteran"      // all-round small bonus
+  | "nervous"      // faster fatigue, spreads morale loss
+  | "loner";       // no adjacency morale effects
+
+export type CrewCondition =
+  | "healthy"
+  | "fatigued"     // fatigue >60: performance -20%
+  | "exhausted"    // fatigue >85: performance -50%, events trigger
+  | "injured"      // hull damage: performance -40%, needs sickbay
+  | "critical"     // severe injury: performance -80%, may die without medic
+  | "shaken"       // morale <25: performance -15%, may refuse orders
+  | "corrupted"    // corruption > threshold: unreliable
+  | "dead";
+
+export interface CrewMember {
+  id: string;
+  name: string;
+  role: CrewRole;              // preferred role (bonus when matched to station)
+  trait: CrewTrait;
+  skill: number;               // 40-100, affects station efficiency
+  fatigue: number;             // 0-100
+  morale: number;              // 0-100
+  injury: number;              // 0 = none, 1-100 severity
+  corruptionExposure: number;  // personal corruption level
+  corruptionThreshold: number; // condition becomes "corrupted" at this level
+  station: StationId | null;   // current assignment (null = resting)
+  alive: boolean;
+  ticksSinceRest: number;      // continuous ticks on station
+  ticksInSickbay: number;      // healing counter
+}
+
+export interface CrewDilemma {
+  id: string;
+  crewId: string;           // which crew member triggered this
+  text: string;             // ORPHEUS narrates the situation
+  options: DilemmaOption[];
+  tick: number;
+  urgent: boolean;
+}
+
+export interface DilemmaOption {
+  label: string;
+  effect: CrewDilemmaEffect;
+}
+
+export type CrewDilemmaEffect =
+  | { type: "MODIFY_CREW"; crewId: string; fatigue?: number; morale?: number; injury?: number; corruptionExposure?: number }
+  | { type: "KILL_CREW"; crewId: string }
+  | { type: "MODIFY_GLOBAL"; stress?: number; noise?: number; hull?: number }
+  | { type: "REASSIGN_CREW"; crewId: string; station: StationId | null }
+  | { type: "COMPOSITE"; effects: CrewDilemmaEffect[] };
+
+export interface CrewCommsEntry {
+  id: string;
+  speaker: "crew" | "captain" | "orpheus";
+  crewName?: string;             // which crew member is speaking
+  text: string;
+  tick: number;
+  options?: CrewCommsOption[];    // available responses (if any, last entry only)
+}
+
+export interface CrewCommsOption {
+  label: string;
+  responseText: string;          // what the captain "says"
+  effect: CrewDilemmaEffect;
+  followUpId?: string;           // chain to another conversation topic
+}
+
+export interface CrewRoster {
+  members: CrewMember[];
+  activeDilemma: CrewDilemma | null;
+  lastEventTick: number;
+  commsLog: CrewCommsEntry[];         // messages center log
+  activeConvoCrewId: string | null;   // crew member currently in conversation
+}
+
+export interface StationEfficiency {
+  sonar: number;    // 0.3-1.3 multiplier on ping range + passive detection
+  weapons: number;  // 0.3-1.3 multiplier on lock speed
+  helm: number;     // 0.3-1.3 inverse multiplier on noise output
+  reactor: number;  // 0.3-1.3 inverse multiplier on battery drain
+  sickbay: number;  // 0.0-1.0 healing rate for injured crew
+}
+
 // ─── Game entity types ─────────────────────────────────────────────────────────
 
 export interface PlayerState {
@@ -155,6 +254,18 @@ export interface DepthCharge {
   currentDepthIndex: number; // falls through depth bands (0=surface, 3=abyss)
   ticksToDetonate: number;
   exploded: boolean;
+}
+
+/** Visual-only torpedo trail rendered on radar after firing */
+export interface TorpedoTrail {
+  id: string;
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+  createdTick: number;
+  duration: number;     // total ticks to animate travel
+  hit: boolean;         // true = impact, false = miss/passthrough
 }
 
 export interface MissionObjective {
@@ -245,7 +356,9 @@ export interface DialogueRule {
     | { type: "QUIET" }
     | { type: "DEPLOY_DECOY" }
     | { type: "SET_SESSION_FLAG"; flag: string }
-    | { type: "UNLOCK_LORE"; lore: string };
+    | { type: "UNLOCK_LORE"; lore: string }
+    | { type: "REASSIGN_CREW"; crewId: string; station: StationId | null }
+    | { type: "RESOLVE_DILEMMA"; optionIndex: number };
 }
 
 export interface HudSnapshot {
@@ -266,6 +379,7 @@ export interface GameState {
   player: PlayerState;
   contacts: Contact[];
   depthCharges: DepthCharge[];
+  torpedoTrails: TorpedoTrail[];
   objective: MissionObjective;
   transcript: TerminalEntry[];
   targetId: string | null;
@@ -294,6 +408,12 @@ export interface GameState {
   // Narrative systems
   corruption: number;           // 0 in standalone, set by campaign reducer
   behaviorProfile: BehaviorProfile;
+  // Crew management
+  crewRoster: CrewRoster;
+  stationEfficiency: StationEfficiency;
+  // Monster encounter timer — tick when a monster was last near the player
+  lastMonsterEncounterTick: number;
+  monsterSpawnCounter: number; // how many forced spawns have occurred
 }
 
 export interface LoadoutMods {
@@ -327,7 +447,11 @@ export type GameAction =
   | { type: "LOAD_UNLOCKS"; unlocks: UnlockRecord }
   | { type: "SET_MUTED"; muted: boolean }
   | { type: "SET_SESSION_FLAG"; flag: string }
-  | { type: "UNLOCK_LORE"; lore: string };
+  | { type: "UNLOCK_LORE"; lore: string }
+  | { type: "REASSIGN_CREW"; crewId: string; station: StationId | null }
+  | { type: "RESOLVE_DILEMMA"; optionIndex: number }
+  | { type: "CREW_COMMS_START"; crewId: string }
+  | { type: "CREW_COMMS_RESPOND"; optionIndex: number };
 
 // ─── Campaign types ──────────────────────────────────────────────────────────
 
@@ -412,6 +536,10 @@ export interface RunState {
   loadout: Loadout;
   salvage: number;
   corruption: number;
+  // Crew persistence across zones
+  crew: CrewMember[];
+  recruitPool: CrewMember[];
+  crewLostTotal: number;
 }
 
 export interface CampaignState {
@@ -432,6 +560,8 @@ export interface DebriefResult {
   ticksElapsed: number;
   salvageEarned: number;
   corruptionGained: number;
+  crewLost: string[];
+  crewInjured: string[];
 }
 
 export type CampaignAction =
@@ -444,4 +574,7 @@ export type CampaignAction =
   | { type: "RESTART_RUN" }
   | { type: "RETURN_TO_TITLE" }
   | { type: "RESUME_RUN"; run: RunState }
-  | { type: "LOAD_CAMPAIGN_UNLOCKS"; unlocks: UnlockRecord };
+  | { type: "LOAD_CAMPAIGN_UNLOCKS"; unlocks: UnlockRecord }
+  | { type: "ASSIGN_CREW"; crewId: string; station: StationId | null }
+  | { type: "RECRUIT_CREW"; crewId: string }
+  | { type: "DISMISS_CREW"; crewId: string };
