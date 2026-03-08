@@ -41,6 +41,7 @@ import {
 } from "@/lib/game/eldritch";
 import { distanceTo } from "@/lib/game/engine";
 import type { CampaignAction, CampaignState, DepthBand, GameAction, GameState, TerminalEntry } from "@/lib/game/types";
+import { CrewPanel } from "./CrewPanel";
 
 const TICK_MS = 280;
 const MIN_WIDTH = 900;
@@ -53,6 +54,13 @@ const MIN_HEIGHT = 540;
 function batteryAttr(battery: number): string {
   if (battery < 20) return "critical";
   if (battery < 45) return "low";
+  return "ok";
+}
+
+function hullAttr(hull: number): string {
+  if (hull < 15) return "terminal";
+  if (hull < 30) return "critical";
+  if (hull < 50) return "damaged";
   return "ok";
 }
 
@@ -75,6 +83,36 @@ function alertAttr(networkAlertLevel: number): string {
   if (networkAlertLevel > 65) return "hot";
   if (networkAlertLevel > 30) return "warm";
   return "cold";
+}
+
+// Combat situation — are enemies actively engaging us?
+function combatAttr(state: GameState): string {
+  let hasAttacker = false;
+  let hasFiringSolution = false;
+  let hasTracker = false;
+  for (const c of state.contacts) {
+    if (!c.alive || c.type === "obstacle" || c.type === "decoy") continue;
+    if (c.aiState === "attack") hasAttacker = true;
+    else if (c.aiState === "firing-solution") hasFiringSolution = true;
+    else if (c.aiState === "track") hasTracker = true;
+  }
+  // Monster stages
+  for (const c of state.contacts) {
+    if (c.type === "monster" && c.alive) {
+      if (c.monsterStage === "striking") hasAttacker = true;
+      else if (c.monsterStage === "approaching") hasFiringSolution = true;
+    }
+  }
+  if (hasAttacker) return "engagement";
+  if (hasFiringSolution) return "locked";
+  if (hasTracker) return "tracked";
+  return "none";
+}
+
+// Depth charges actively falling?
+function depthChargeAttr(state: GameState): string {
+  if (state.depthCharges.length > 0) return "active";
+  return "none";
 }
 
 // ─── Environmental intensity ────────────────────────────────────────────────────
@@ -148,7 +186,7 @@ function computeEnvironmentIntensity(state: GameState): EnvironmentIntensity {
 // ─── Proximity alarm lamp ────────────────────────────────────────────────────
 // Fixed-position pulsing light like a submarine alarm — no layout shift.
 
-function ProximityAlarm({ proximity, nearestDist }: { proximity: number; nearestDist: number }) {
+function ProximityAlarm({ proximity, nearestDist, nearestType }: { proximity: number; nearestDist: number; nearestType: string }) {
   if (proximity <= 0) return null;
 
   const alarmClass =
@@ -158,11 +196,105 @@ function ProximityAlarm({ proximity, nearestDist }: { proximity: number; nearest
 
   const range = nearestDist < 999 ? Math.round(nearestDist) : "—";
 
+  const typeLabel =
+    nearestType === "destroyer" ? "DEST" :
+    nearestType === "submarine" ? "SUB" :
+    nearestType === "monster" ? "UNK" :
+    nearestType === "echo-hunter" ? "ECHO" :
+    nearestType === "depth-worm" ? "WORM" :
+    nearestType === "the-choir" ? "CHOIR" :
+    nearestType === "mimic" ? "MIM" :
+    nearestType === "boat" ? "BOAT" : "CONT";
+
   return (
     <div className={`${styles.alarmLamp} ${alarmClass}`}>
       <div className={styles.alarmBulb} />
-      <span className={styles.alarmRange}>{range}</span>
+      <div className={styles.alarmInfo}>
+        <span className={styles.alarmRange}>{range}u</span>
+        <span className={styles.alarmType}>{typeLabel}</span>
+      </div>
+      {proximity > 0.5 && <span className={styles.alarmText}>PROXIMITY</span>}
     </div>
+  );
+}
+
+// ─── Impact flash ───────────────────────────────────────────────────────────────
+// Full-screen flash when the sub takes damage — white into red, fast decay.
+
+function ImpactFlash({ lastCue, cueNonce }: { lastCue: GameState["lastCue"]; cueNonce: number }) {
+  const flash =
+    lastCue === "damage" ? "damage" :
+    lastCue === "torpedo-incoming" ? "torpedo" :
+    lastCue === "depth-charge" ? "depthcharge" :
+    lastCue === "explosion" ? "explosion" :
+    null;
+
+  if (!flash || cueNonce <= 0) return null;
+
+  const flashClass =
+    flash === "damage" ? styles.impactFlashDamage :
+    flash === "torpedo" ? styles.impactFlashTorpedo :
+    flash === "depthcharge" ? styles.impactFlashDC :
+    styles.impactFlashExplosion;
+
+  return <div key={cueNonce} className={`${styles.impactFlash} ${flashClass}`} />;
+}
+
+// ─── Combat alert banner ────────────────────────────────────────────────────────
+// Strobing text banner for active combat — "TORPEDO INCOMING" / "DEPTH CHARGES" etc.
+
+function CombatAlertBanner({ state }: { state: GameState }) {
+  const hasDC = state.depthCharges.length > 0;
+  const hasAttacker = state.contacts.some(c =>
+    c.alive && (c.aiState === "attack" || (c.type === "monster" && c.monsterStage === "striking"))
+  );
+  const hasFiringSolution = state.contacts.some(c =>
+    c.alive && c.aiState === "firing-solution"
+  );
+
+  if (!hasDC && !hasAttacker && !hasFiringSolution) return null;
+
+  let text = "";
+  let bannerClass = styles.combatBannerTracked;
+
+  if (hasDC) {
+    text = "⚠ DEPTH CHARGES ⚠";
+    bannerClass = styles.combatBannerEngagement;
+  } else if (hasAttacker) {
+    text = "⚠ UNDER ATTACK ⚠";
+    bannerClass = styles.combatBannerEngagement;
+  } else if (hasFiringSolution) {
+    text = "⚠ FIRING SOLUTION — EVADE ⚠";
+    bannerClass = styles.combatBannerLocked;
+  }
+
+  return (
+    <div className={`${styles.combatBanner} ${bannerClass}`}>
+      <span>{text}</span>
+    </div>
+  );
+}
+
+// ─── Hull damage edge vignette ──────────────────────────────────────────────────
+// Persistent red edges that intensify as hull drops — always visible when damaged.
+
+function HullDamageVignette({ hull }: { hull: number }) {
+  if (hull >= 50) return null;
+
+  // 0 at 50 hull, 1 at 0 hull
+  const severity = 1 - hull / 50;
+  const opacity = 0.15 + severity * 0.55;
+
+  const vignetteClass =
+    hull < 15 ? styles.hullVignetteTerminal :
+    hull < 30 ? styles.hullVignetteCritical :
+    styles.hullVignetteDamaged;
+
+  return (
+    <div
+      className={`${styles.hullVignette} ${vignetteClass}`}
+      style={{ opacity }}
+    />
   );
 }
 
@@ -530,7 +662,7 @@ function OpsPanel({
   terminalRef: React.RefObject<HTMLDivElement | null>;
   corruption: number;
   eldritchEntries: EldritchEntry[];
-  phantomLine: TerminalEntry | null;
+  phantomLine: { entry: TerminalEntry; bottom: number } | null;
   hiddenMessages: { id: string; text: string; top: number; left: number; brightness: number }[];
   isPossessed: boolean;
   stuckGauges: Record<string, string>;
@@ -540,6 +672,7 @@ function OpsPanel({
   const mission = missionStatus(state);
   const hint = deriveInputHint(state);
   const [showKeys, setShowKeys] = useState(false);
+  const hasCrew = state.crewRoster.members.length > 0;
 
   // Breathing/bleed classes for eldritch effects
   const breatheClass =
@@ -655,6 +788,13 @@ function OpsPanel({
         <StatusBlock {...gaugeProps("Noise", `${Math.round(state.player.noise)}`, state.player.noise > 60)} />
         <StatusBlock {...gaugeProps("Stress", `${Math.round(state.player.stress)}`, state.player.stress > 65)} />
         <StatusBlock {...gaugeProps("Torps", `${state.player.torpedoes}`, state.player.torpedoes === 0)} />
+        {state.crewRoster.members.length > 0 && (
+          <StatusBlock {...gaugeProps(
+            "Crew",
+            `${state.crewRoster.members.filter(m => m.alive).length}/${state.crewRoster.members.length}`,
+            state.crewRoster.members.some(m => !m.alive) || state.crewRoster.members.some(m => m.alive && m.injury > 60),
+          )} />
+        )}
       </div>
 
       {/* Intel row — proximity + mission side by side */}
@@ -679,59 +819,62 @@ function OpsPanel({
         </div>
       </div>
 
-      {/* Terminal log */}
-      <div className={`${styles.terminalLog} ${breatheClass}`} ref={terminalRef} style={{ position: "relative" }}>
-        {mergedEntries.map((m) => (
-          <div key={m.key}>{m.element}</div>
-        ))}
+      {/* Crew panel (top) + Terminal log + input (bottom) */}
+      <div className={hasCrew ? styles.terminalCrewSplit : styles.terminalFull}>
+        {hasCrew && <CrewPanel state={state} onAction={onAction} />}
+        <div className={styles.terminalBottom}>
+          <div className={`${styles.terminalLog} ${breatheClass}`} ref={terminalRef} style={{ position: "relative" }}>
+            {mergedEntries.map((m) => (
+              <div key={m.key}>{m.element}</div>
+            ))}
 
-        {phantomLine && (
-          <div
-            className={styles.phantomLine}
-            style={{ bottom: `${20 + Math.random() * 60}%` }}
-          >
-            {phantomLine.speaker}: {phantomLine.text}
+            {phantomLine && (
+              <div
+                className={styles.phantomLine}
+                style={{ bottom: `${phantomLine.bottom}%` }}
+              >
+                {phantomLine.entry.speaker}: {phantomLine.entry.text}
+              </div>
+            )}
+
+            {hiddenMessages.map((hm) => (
+              <div
+                key={hm.id}
+                className={`${styles.hiddenMessage} ${
+                  hm.brightness < 0.33 ? styles.hiddenMessageDim :
+                  hm.brightness < 0.66 ? styles.hiddenMessageMid :
+                  styles.hiddenMessageBright
+                }`}
+                style={{ top: `${hm.top}%`, left: `${hm.left}%` }}
+              >
+                {hm.text}
+              </div>
+            ))}
           </div>
-        )}
-
-        {hiddenMessages.map((hm) => (
-          <div
-            key={hm.id}
-            className={`${styles.hiddenMessage} ${
-              hm.brightness < 0.33 ? styles.hiddenMessageDim :
-              hm.brightness < 0.66 ? styles.hiddenMessageMid :
-              styles.hiddenMessageBright
-            }`}
-            style={{ top: `${hm.top}%`, left: `${hm.left}%` }}
-          >
-            {hm.text}
+          <div className={styles.controlsRow}>
+            <form
+              className={styles.terminalForm}
+              onSubmit={(e) => {
+                e.preventDefault();
+                onSubmit(input);
+              }}
+            >
+              <span className={styles.prompt}>&gt;</span>
+              <input
+                aria-label="Terminal input"
+                className={`${styles.terminalInput} ${isPossessed ? styles.terminalInputPossessed : ""}`}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder={hint}
+              />
+            </form>
+            <div className={styles.quickControls}>
+              <button type="button" onClick={() => onAction({ type: "PING" })}>Ping</button>
+              <button type="button" onClick={() => onAction({ type: "LOCK_TARGET" })}>Lock</button>
+              <button type="button" onClick={() => onAction({ type: "FIRE" })}>Fire</button>
+              <button type="button" onClick={() => onAction({ type: "QUIET" })}>Quiet</button>
+            </div>
           </div>
-        ))}
-      </div>
-
-      {/* Combined input + quick controls */}
-      <div className={styles.controlsRow}>
-        <form
-          className={styles.terminalForm}
-          onSubmit={(e) => {
-            e.preventDefault();
-            onSubmit(input);
-          }}
-        >
-          <span className={styles.prompt}>&gt;</span>
-          <input
-            aria-label="Terminal input"
-            className={`${styles.terminalInput} ${isPossessed ? styles.terminalInputPossessed : ""}`}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={hint}
-          />
-        </form>
-        <div className={styles.quickControls}>
-          <button type="button" onClick={() => onAction({ type: "PING" })}>Ping</button>
-          <button type="button" onClick={() => onAction({ type: "LOCK_TARGET" })}>Lock</button>
-          <button type="button" onClick={() => onAction({ type: "FIRE" })}>Fire</button>
-          <button type="button" onClick={() => onAction({ type: "QUIET" })}>Quiet</button>
         </div>
       </div>
 
@@ -863,7 +1006,7 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
   // ─── Eldritch state ──────────────────────────────────────────────────────────
   const corruption = isCampaign ? (campaignState.run?.corruption ?? 0) : 0;
   const [eldritchEntries, setEldritchEntries] = useState<EldritchEntry[]>([]);
-  const [phantomLine, setPhantomLine] = useState<TerminalEntry | null>(null);
+  const [phantomLine, setPhantomLine] = useState<{ entry: TerminalEntry; bottom: number } | null>(null);
   const [hiddenMessages, setHiddenMessages] = useState<{ id: string; text: string; top: number; left: number; brightness: number }[]>([]);
   const [isPossessed, setIsPossessed] = useState(false);
   const [stuckGauges, setStuckGauges] = useState<Record<string, string>>({});
@@ -935,7 +1078,7 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
     if (shouldShowPhantom(corruption, Math.random)) {
       const phantom = pickPhantomLine(state.transcript, Math.random);
       if (phantom) {
-        setPhantomLine(phantom);
+        setPhantomLine({ entry: phantom, bottom: 20 + Math.random() * 60 });
         setTimeout(() => setPhantomLine(null), 600);
       }
     }
@@ -1063,9 +1206,11 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
   }, [state.lastCue, state.lastCueNonce]);
 
   useEffect(() => {
-    const el = terminalRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [state.transcript.length]);
+    requestAnimationFrame(() => {
+      const el = terminalRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+  }, [state.transcript.length, state.tick]);
 
   const handleAction = (action: GameAction) => {
     void ensureContext();
@@ -1202,9 +1347,12 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
       <div
         className={styles.cockpit}
         data-battery={batteryAttr(state.player.battery)}
+        data-hull={hullAttr(state.player.hull)}
         data-stress={stressAttr(state.player.stress)}
         data-monster={monsterAttr(state)}
         data-alert={alertAttr(state.networkAlertLevel)}
+        data-combat={combatAttr(state)}
+        data-dc={depthChargeAttr(state)}
         data-corruption={isCampaign ? getCorruptionTier(campaignState.run?.corruption ?? 0) : "none"}
         data-intensity={envIntensity.tier}
         data-depth-band={state.player.depth}
@@ -1218,7 +1366,7 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
               : "ASCII Submarine Hunter"}</h1>
           </div>
           <div className={styles.topMeta}>
-            <ProximityAlarm proximity={envIntensity.proximity} nearestDist={envIntensity.nearestDist} />
+            <ProximityAlarm proximity={envIntensity.proximity} nearestDist={envIntensity.nearestDist} nearestType={envIntensity.nearestType} />
             <span className={styles.phaseTag}>{state.phase}</span>
             <button
               className={styles.muteButton}
@@ -1265,6 +1413,11 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
           />
         </div>
       </div>
+
+      {/* Reactive overlays — always rendered, show/hide based on state */}
+      <ImpactFlash lastCue={state.lastCue} cueNonce={state.lastCueNonce} />
+      <HullDamageVignette hull={state.player.hull} />
+      <CombatAlertBanner state={state} />
 
       {/* Mission end overlay */}
       {(state.phase === "complete" || state.phase === "failed") && (
