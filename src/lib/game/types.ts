@@ -4,11 +4,14 @@ export type SpeedMode = "silent" | "standard" | "flank";
 
 export type DepthBand = "surface" | "periscope" | "deep" | "abyss";
 
-export type ContactType = "submarine" | "boat" | "destroyer" | "monster" | "obstacle" | "echo-hunter" | "mimic" | "depth-worm" | "the-choir" | "decoy";
+export type ContactType = "submarine" | "boat" | "destroyer" | "monster" | "obstacle" | "echo-hunter" | "mimic" | "depth-worm" | "the-choir" | "decoy"
+  | "frigate" | "hunter-killer" | "ambush-sub" | "noisemaker-sub" | "barnacle-swarm" | "leviathan";
 
-export type ContactBehavior = "patrol" | "surface-run" | "stalk" | "drift";
+export type ContactBehavior = "patrol" | "surface-run" | "stalk" | "drift" | "ambush" | "leviathan-patrol";
 
 export type MissionPhase = "briefing" | "hunting" | "extraction" | "complete" | "failed";
+
+export type MissionFamily = "patrol-hunt" | "silent-transit" | "recovery";
 
 export type EndingType =
   | "clean-extraction"
@@ -16,16 +19,42 @@ export type EndingType =
   | "destroyed"
   | "consumed"
   | "depleted"
+  // Silent Transit endings
+  | "ghost-extraction"       // completed with zero alert
+  | "detected-extraction"    // completed but network saw you
+  // Recovery endings
+  | "artifact-secured"       // recovered the object + extracted
+  | "artifact-lost"          // extracted without completing recovery
   | null;
+
+/** Per-family win/fail configuration baked into ZoneTemplate */
+export interface MissionFamilyConfig {
+  family: MissionFamily;
+  // ─── Silent Transit ───
+  /** Network alert threshold — exceed this and the corridor collapses */
+  alertCeiling?: number;
+  /** Kills are optional; each one adds salvage but also alert */
+  killAlertPenalty?: number;
+  // ─── Recovery ───
+  /** Location of the recovery target (relative, same as extractionOffset) */
+  recoverySite?: { x: number; y: number };
+  /** Ticks the player must hold position at the site to complete recovery */
+  recoveryHoldTicks?: number;
+  /** Corruption spike per tick while holding at recovery site */
+  recoveryCorruptionPerTick?: number;
+  /** ORPHEUS narrative lines during recovery hold */
+  recoveryNarrative?: string[];
+}
 
 export type Speaker = "terminal" | "system" | "captain";
 
 export type EntryTone = "info" | "warning" | "alert" | "mystery";
 
 export type AudioCue = "ping" | "launch" | "damage" | "monster" | "terminal" | "success" | "depth-charge"
-  | "explosion" | "proximity-alert" | "contact-new" | "hull-scrape" | "ballast" | "warning" | "torpedo-incoming";
+  | "explosion" | "proximity-alert" | "contact-new" | "hull-scrape" | "ballast" | "warning" | "torpedo-incoming"
+  | "emergency-blow" | "knuckle" | "barnacle" | "sonobuoy" | "collapse" | "leviathan" | "noisemaker";
 
-export type TorpedoType = "standard" | "heavy" | "guided";
+export type TorpedoType = "standard" | "heavy" | "guided" | "noisemaker";
 
 export type EnemyAiState = "search" | "investigate" | "track" | "firing-solution" | "attack";
 
@@ -39,7 +68,39 @@ export type DetectionStage = "undetected" | "detected" | "tracking" | "hot" | "l
 
 export type LockStage = "none" | "painted" | "tracked" | "locked" | "fire-ready";
 
+export type LockAxis = "bearing" | "range" | "depth" | "signature";
+
+export type HuntStage = "cold" | "search" | "fix" | "contain" | "kill";
+
+export type ContactSpawnRole =
+  | "lead"
+  | "escort"
+  | "screen"
+  | "picket"
+  | "lurker"
+  | "anomaly"
+  | "hazard";
+
 export type ExtractionHeat = "clean" | "hot" | "hunted";
+
+export interface LockSolution {
+  targetId: string | null;
+  bearing: number;
+  range: number;
+  depth: number;
+  signature: number;
+  weakestAxis: LockAxis | null;
+}
+
+export interface HuntState {
+  stage: HuntStage;
+  pressure: number;
+  focusX: number | null;
+  focusY: number | null;
+  radius: number;
+  bearing: number | null;
+  sourceIds: string[];
+}
 
 // ─── Parser types ─────────────────────────────────────────────────────────────
 
@@ -149,6 +210,13 @@ export interface CrewMember {
   ticksInSickbay: number;      // healing counter
 }
 
+export interface CrewStationStatus {
+  pressure: number;       // 0-100 workload at the station
+  readiness: number;      // 0-100 ability to answer fresh orders
+  operatorId: string | null;
+  lastOrderTick: number;
+}
+
 export interface CrewDilemma {
   id: string;
   crewId: string;           // which crew member triggered this
@@ -166,7 +234,8 @@ export interface DilemmaOption {
 export type CrewDilemmaEffect =
   | { type: "MODIFY_CREW"; crewId: string; fatigue?: number; morale?: number; injury?: number; corruptionExposure?: number }
   | { type: "KILL_CREW"; crewId: string }
-  | { type: "MODIFY_GLOBAL"; stress?: number; noise?: number; hull?: number }
+  | { type: "MODIFY_GLOBAL"; stress?: number; noise?: number; hull?: number; damageControl?: number; commandHeat?: number }
+  | { type: "MODIFY_STATION"; station: StationId; pressure?: number; readiness?: number }
   | { type: "REASSIGN_CREW"; crewId: string; station: StationId | null }
   | { type: "COMPOSITE"; effects: CrewDilemmaEffect[] };
 
@@ -192,6 +261,9 @@ export interface CrewRoster {
   lastEventTick: number;
   commsLog: CrewCommsEntry[];         // messages center log
   activeConvoCrewId: string | null;   // crew member currently in conversation
+  stationStatus: Record<StationId, CrewStationStatus>;
+  damageControl: number;
+  commandHeat: number;
 }
 
 export interface StationEfficiency {
@@ -200,6 +272,58 @@ export interface StationEfficiency {
   helm: number;     // 0.3-1.3 inverse multiplier on noise output
   reactor: number;  // 0.3-1.3 inverse multiplier on battery drain
   sickbay: number;  // 0.0-1.0 healing rate for injured crew
+}
+
+// ─── Environmental feature types ──────────────────────────────────────────────
+
+export interface ThermalVent {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;       // effect radius (~25-35u)
+  noiseLevel: number;   // ambient noise level (~50)
+  depth: DepthBand;
+}
+
+export interface CollapseWall {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;       // blocking radius when collapsed
+  depth: DepthBand;
+  collapsed: boolean;
+}
+
+export interface Sonobuoy {
+  id: string;
+  x: number;
+  y: number;
+  depth: DepthBand;
+  ticksRemaining: number;
+  sourceId: string;     // hunter-killer that deployed it
+}
+
+export interface Knuckle {
+  id: string;
+  x: number;
+  y: number;
+  depth: DepthBand;
+  ticksRemaining: number;
+}
+
+export interface NoiseCloud {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  ticksRemaining: number;
+}
+
+export interface DirectionalAlert {
+  bearing: number;
+  distance: number;
+  type: ContactType;
+  label: string;
 }
 
 // ─── Game entity types ─────────────────────────────────────────────────────────
@@ -216,6 +340,12 @@ export interface PlayerState {
   torpedoes: number;
   stress: number;
   quietTicks: number;
+  bottomSitting: boolean;
+  emergencyBlowTicks: number;
+  passiveSonar: boolean;
+  barnacleCount: number;
+  flankTicks: number;           // consecutive ticks at flank (for barnacle removal)
+  noisemakerTorpedoes: number;  // separate ammo for noisemaker torpedoes
 }
 
 export interface Contact {
@@ -244,6 +374,18 @@ export interface Contact {
   monsterStage: MonsterStage;
   // Boat detection pressure timer
   detectionTimer: number;
+  // New enemy variant fields
+  ambushRevealed: boolean;        // ambush-sub: has broken cover
+  noiseDecoyCount: number;        // noisemaker-sub: remaining decoys
+  patrolRoute: { x: number; y: number }[] | null;  // leviathan: waypoints
+  patrolRouteIndex: number;       // leviathan: current waypoint
+  helicopterCooldown: number;     // hunter-killer: ticks until sonobuoy drop
+  towedArrayAngle: number;        // frigate: towed array direction
+  spawnGroupId: string | null;
+  spawnRole: ContactSpawnRole;
+  anchorX: number;
+  anchorY: number;
+  patrolRadius: number;
 }
 
 export interface DepthCharge {
@@ -300,6 +442,17 @@ export interface MissionObjective {
     x: number;
     y: number;
   };
+  // ─── Mission family tracking ───
+  family: MissionFamily;
+  // Silent Transit: kills are optional, alert is the real threat
+  alertCeiling: number;        // 0 = unused (patrol-hunt)
+  killAlertPenalty: number;    // extra alert per kill in transit missions
+  // Recovery: hold at site
+  recoverySite: { x: number; y: number } | null;
+  recoveryHoldTicks: number;   // ticks needed
+  recoveryProgress: number;    // ticks completed so far
+  recoveryComplete: boolean;
+  recoveryCorruptionPerTick: number;
 }
 
 export interface TerminalEntry {
@@ -381,7 +534,12 @@ export interface DialogueRule {
     | { type: "SET_SESSION_FLAG"; flag: string }
     | { type: "UNLOCK_LORE"; lore: string }
     | { type: "REASSIGN_CREW"; crewId: string; station: StationId | null }
-    | { type: "RESOLVE_DILEMMA"; optionIndex: number };
+    | { type: "RESOLVE_DILEMMA"; optionIndex: number }
+    | { type: "BOTTOM_SIT" }
+    | { type: "EMERGENCY_BLOW" }
+    | { type: "KNUCKLE_TURN" }
+    | { type: "TOGGLE_PASSIVE_SONAR" }
+    | { type: "FIRE_NOISEMAKER" };
 }
 
 export interface HudSnapshot {
@@ -407,6 +565,7 @@ export interface GameState {
   objective: MissionObjective;
   transcript: TerminalEntry[];
   targetId: string | null;
+  lockSolution: LockSolution;
   lockProgress: number;
   pingCooldown: number;
   pingFlash: number;
@@ -421,6 +580,7 @@ export interface GameState {
   conversation: ConversationState;
   // Tactical state
   extractionHeat: ExtractionHeat;
+  hunt: HuntState;
   networkAlertLevel: number;
   // Loadout modifiers (applied from campaign loadout at mission start)
   loadoutMods: LoadoutMods;
@@ -438,6 +598,14 @@ export interface GameState {
   // Monster encounter timer — tick when a monster was last near the player
   lastMonsterEncounterTick: number;
   monsterSpawnCounter: number; // how many forced spawns have occurred
+  // New environmental features
+  thermalVents: ThermalVent[];
+  collapseWalls: CollapseWall[];
+  sonobuoys: Sonobuoy[];
+  knuckles: Knuckle[];
+  noiseClouds: NoiseCloud[];
+  directionalAlerts: DirectionalAlert[];
+  highTensionTicks: number;
 }
 
 export interface LoadoutMods {
@@ -475,7 +643,12 @@ export type GameAction =
   | { type: "REASSIGN_CREW"; crewId: string; station: StationId | null }
   | { type: "RESOLVE_DILEMMA"; optionIndex: number }
   | { type: "CREW_COMMS_START"; crewId: string }
-  | { type: "CREW_COMMS_RESPOND"; optionIndex: number };
+  | { type: "CREW_COMMS_RESPOND"; optionIndex: number }
+  | { type: "BOTTOM_SIT" }
+  | { type: "EMERGENCY_BLOW" }
+  | { type: "KNUCKLE_TURN" }
+  | { type: "TOGGLE_PASSIVE_SONAR" }
+  | { type: "FIRE_NOISEMAKER" };
 
 // ─── Campaign types ──────────────────────────────────────────────────────────
 
@@ -520,6 +693,12 @@ export interface ZoneTemplate {
   monsterPresence: MonsterPresence;
   corruptionGain: number;
   baseSalvage: number;
+  /** Mission family — determines win/fail rules and debrief flavor */
+  familyConfig?: MissionFamilyConfig;
+  /** Bespoke debrief lines keyed by ending type */
+  debriefNarrative?: Record<string, string[]>;
+  /** Route consequence hints shown on campaign map */
+  routeHint?: string;
 }
 
 export interface ZoneGraph {
@@ -538,8 +717,10 @@ export type UpgradeId =
   | "torpedo-extra"
   | "torpedo-heavy"
   | "torpedo-guided"
+  | "torpedo-noisemaker"
   | "stealth-coating"
-  | "decoy";
+  | "decoy"
+  | "passive-sonar";
 
 export interface Loadout {
   sonarRange: 1 | 2 | 3;
@@ -549,6 +730,8 @@ export interface Loadout {
   torpedoType: TorpedoType;
   stealthCoating: boolean;
   decoyCount: number;
+  noisemakerTorpedoes: number;
+  passiveSonarUnlocked: boolean;
 }
 
 export interface RunState {
@@ -564,6 +747,21 @@ export interface RunState {
   crew: CrewMember[];
   recruitPool: CrewMember[];
   crewLostTotal: number;
+  // Route consequence tracking
+  routeConsequences: RouteConsequences;
+}
+
+export interface RouteConsequences {
+  /** Corridor burned — future stealth missions get +15 starting alert */
+  corridorBurned: boolean;
+  /** November-7 data recovered — unlocks intel for final zone */
+  artifactRecovered: boolean;
+  /** Ghost run achieved — next zone gets crew morale boost */
+  ghostRunCount: number;
+  /** Total kills across all zones — affects enemy preparedness */
+  totalKills: number;
+  /** Zones completed without crew loss — affects recruit quality */
+  cleanZoneStreak: number;
 }
 
 export interface CampaignState {
@@ -586,6 +784,14 @@ export interface DebriefResult {
   corruptionGained: number;
   crewLost: string[];
   crewInjured: string[];
+  /** Mission family for debrief display */
+  family: MissionFamily;
+  /** Bespoke narrative lines for this specific ending */
+  narrativeLines: string[];
+  /** Family-specific bonus/penalty label */
+  familyBonusLabel: string;
+  /** Family-specific bonus/penalty salvage amount */
+  familyBonusSalvage: number;
 }
 
 export type CampaignAction =
