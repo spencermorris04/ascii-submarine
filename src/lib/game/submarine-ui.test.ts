@@ -103,11 +103,11 @@ describe("submarine-ui helpers", () => {
   it("prioritizes input hints around immediate threats", () => {
     const approachingMonsterState = makeState();
     approachingMonsterState.contacts = [makeContact({ type: "monster", monsterStage: "approaching" })];
-    expect(deriveInputHint(approachingMonsterState)).toBe("flank  —  ask about monster");
+    expect(deriveInputHint(approachingMonsterState)).toBe("flank  —  emergency blow  —  ask about monster");
 
     const monsterState = makeState();
     monsterState.contacts = [makeContact({ type: "monster", monsterStage: "striking" })];
-    expect(deriveInputHint(monsterState)).toBe("quiet  —  ask about monster");
+    expect(deriveInputHint(monsterState)).toBe("quiet  —  knuckle  —  ask about monster");
 
     const lockState = makeState();
     lockState.contacts = [];
