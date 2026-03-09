@@ -318,3 +318,158 @@ describe("getCorruptedValue", () => {
     expect(result).not.toBe(100);
   });
 });
+
+// ─── Mission Family Tests ────────────────────────────────────────────────────
+
+describe("mission families", () => {
+  it("patrol zone has patrol-hunt family", () => {
+    const zone = getZoneTemplate("patrol");
+    expect(zone.familyConfig?.family).toBe("patrol-hunt");
+  });
+
+  it("silent-corridor has silent-transit family with alert ceiling", () => {
+    const zone = getZoneTemplate("silent-corridor");
+    expect(zone.familyConfig?.family).toBe("silent-transit");
+    expect(zone.familyConfig?.alertCeiling).toBe(65);
+    expect(zone.familyConfig?.killAlertPenalty).toBe(12);
+  });
+
+  it("november-7 has recovery family with recovery site", () => {
+    const zone = getZoneTemplate("november-7");
+    expect(zone.familyConfig?.family).toBe("recovery");
+    expect(zone.familyConfig?.recoverySite).toBeDefined();
+    expect(zone.familyConfig?.recoveryHoldTicks).toBe(40);
+    expect(zone.familyConfig?.recoveryCorruptionPerTick).toBe(0.4);
+  });
+
+  it("silent-corridor has zero required kills", () => {
+    const zone = getZoneTemplate("silent-corridor");
+    expect(zone.requiredKills.subs).toBe(0);
+    expect(zone.requiredKills.boats).toBe(0);
+  });
+
+  it("november-7 has zero required kills (recovery mission)", () => {
+    const zone = getZoneTemplate("november-7");
+    expect(zone.requiredKills.subs).toBe(0);
+    expect(zone.requiredKills.boats).toBe(0);
+  });
+
+  it("all zones have a familyConfig", () => {
+    for (const [id] of Object.entries(ZONE_GRAPH.edges)) {
+      const zone = getZoneTemplate(id);
+      expect(zone.familyConfig).toBeDefined();
+      expect(zone.familyConfig!.family).toBeDefined();
+    }
+  });
+
+  it("all zones have a routeHint", () => {
+    for (const [id] of Object.entries(ZONE_GRAPH.edges)) {
+      const zone = getZoneTemplate(id);
+      expect(zone.routeHint).toBeDefined();
+      expect(typeof zone.routeHint).toBe("string");
+    }
+  });
+
+  it("silent-corridor creates state with transit objective", () => {
+    const zone = getZoneTemplate("silent-corridor");
+    const state = createInitialState(42, defaultUnlockRecord, zone);
+    expect(state.objective.family).toBe("silent-transit");
+    expect(state.objective.alertCeiling).toBe(65);
+    expect(state.objective.killAlertPenalty).toBe(12);
+  });
+
+  it("november-7 creates state with recovery objective", () => {
+    const zone = getZoneTemplate("november-7");
+    const state = createInitialState(42, defaultUnlockRecord, zone);
+    expect(state.objective.family).toBe("recovery");
+    expect(state.objective.recoverySite).not.toBeNull();
+    expect(state.objective.recoveryHoldTicks).toBe(40);
+    expect(state.objective.recoveryProgress).toBe(0);
+    expect(state.objective.recoveryComplete).toBe(false);
+  });
+
+  it("debrief includes mission family and narrative", () => {
+    const zone = getZoneTemplate("patrol");
+    const state = createInitialState(42, defaultUnlockRecord, zone);
+    const modified: GameState = {
+      ...state,
+      objective: { ...state.objective, subsDestroyed: 2, boatsDestroyed: 1 },
+      tick: 100,
+      networkAlertLevel: 10,
+      player: { ...state.player, hull: 90 },
+      ending: "clean-extraction",
+    };
+    const debrief = calculateDebrief(modified, zone);
+    expect(debrief.family).toBe("patrol-hunt");
+    expect(debrief.narrativeLines.length).toBeGreaterThan(0);
+    expect(debrief.familyBonusLabel).toBeDefined();
+  });
+
+  it("silent-transit debrief awards ghost bonus for low alert", () => {
+    const zone = getZoneTemplate("silent-corridor");
+    const state = createInitialState(42, defaultUnlockRecord, zone);
+    const ghostRun: GameState = {
+      ...state,
+      tick: 100,
+      networkAlertLevel: 5,
+      ending: "ghost-extraction",
+    };
+    const debrief = calculateDebrief(ghostRun, zone);
+    expect(debrief.family).toBe("silent-transit");
+    expect(debrief.familyBonusSalvage).toBeGreaterThan(0);
+    expect(debrief.familyBonusLabel).toBe("Ghost Run");
+  });
+
+  it("recovery debrief awards bonus when artifact secured", () => {
+    const zone = getZoneTemplate("november-7");
+    const state = createInitialState(42, defaultUnlockRecord, zone);
+    const recovered: GameState = {
+      ...state,
+      objective: { ...state.objective, recoveryComplete: true },
+      tick: 200,
+      ending: "artifact-secured",
+    };
+    const debrief = calculateDebrief(recovered, zone);
+    expect(debrief.family).toBe("recovery");
+    expect(debrief.familyBonusSalvage).toBeGreaterThan(0);
+    expect(debrief.familyBonusLabel).toBe("Data Secured");
+  });
+
+  it("recovery debrief penalizes incomplete recovery", () => {
+    const zone = getZoneTemplate("november-7");
+    const state = createInitialState(42, defaultUnlockRecord, zone);
+    const incomplete: GameState = {
+      ...state,
+      objective: { ...state.objective, recoveryComplete: false, recoveryProgress: 10 },
+      tick: 200,
+      ending: "artifact-lost",
+    };
+    const debrief = calculateDebrief(incomplete, zone);
+    expect(debrief.familyBonusLabel).toBe("Recovery Incomplete");
+    expect(debrief.familyBonusSalvage).toBeLessThan(0);
+  });
+});
+
+// ─── Route Consequence Tests ─────────────────────────────────────────────────
+
+describe("route consequences", () => {
+  it("new run initializes with default route consequences", () => {
+    let state = createInitialCampaignState();
+    state = campaignReducer(state, { type: "START_RUN", seed: 42 });
+    expect(state.run!.routeConsequences).toBeDefined();
+    expect(state.run!.routeConsequences.corridorBurned).toBe(false);
+    expect(state.run!.routeConsequences.artifactRecovered).toBe(false);
+    expect(state.run!.routeConsequences.ghostRunCount).toBe(0);
+    expect(state.run!.routeConsequences.totalKills).toBe(0);
+    expect(state.run!.routeConsequences.cleanZoneStreak).toBe(0);
+  });
+
+  it("all zones have debriefNarrative for key endings", () => {
+    // The 3 featured missions should have bespoke debrief text
+    for (const id of ["patrol", "silent-corridor", "november-7"]) {
+      const zone = getZoneTemplate(id);
+      expect(zone.debriefNarrative).toBeDefined();
+      expect(Object.keys(zone.debriefNarrative!).length).toBeGreaterThan(0);
+    }
+  });
+});
