@@ -1,9 +1,10 @@
-import { createInitialState, gameReducer } from "../engine";
+import { gameEngine } from "../engine";
 import { defaultUnlockRecord, mergeUnlockRecord } from "../storage";
 import type {
   CampaignAction,
   CampaignState,
   GameState,
+  RouteConsequences,
   RunState,
   UnlockRecord,
 } from "../types";
@@ -11,6 +12,7 @@ import { calculateDebrief } from "./debrief";
 import { buyUpgrade, DEFAULT_LOADOUT } from "./loadout";
 import { getAvailableNextZones, getZoneTemplate, ZONE_GRAPH } from "./zones";
 import {
+  createCrewRoster,
   generateStartingCrew,
   generateRecruitPool,
   recruitCost,
@@ -27,6 +29,14 @@ function createRng(seed: number) {
   };
 }
 
+const DEFAULT_ROUTE_CONSEQUENCES: RouteConsequences = {
+  corridorBurned: false,
+  artifactRecovered: false,
+  ghostRunCount: 0,
+  totalKills: 0,
+  cleanZoneStreak: 0,
+};
+
 function createRun(seed: number): RunState {
   const rng = createRng(seed + 9973);
   return {
@@ -41,6 +51,7 @@ function createRun(seed: number): RunState {
     crew: generateStartingCrew(rng),
     recruitPool: generateRecruitPool(rng, 1),
     crewLostTotal: 0,
+    routeConsequences: { ...DEFAULT_ROUTE_CONSEQUENCES },
   };
 }
 
@@ -51,7 +62,12 @@ function createMissionFromZone(
 ): GameState {
   const zone = getZoneTemplate(zoneId);
   const missionSeed = run.seed + run.zoneDepth * 7919;
-  return createInitialState(missionSeed, unlocks, zone, run.loadout);
+  return gameEngine.createState({
+    seed: missionSeed,
+    unlocks,
+    zone,
+    loadout: run.loadout,
+  });
 }
 
 export function createInitialCampaignState(): CampaignState {
@@ -107,14 +123,39 @@ export function campaignReducer(
       // Bridge corruption from campaign run into game state for narrative systems
       mission.corruption = state.run.corruption;
       // Bridge crew roster into mission
-      mission.crewRoster = {
-        members: state.run.crew.map((c) => ({ ...c })), // deep copy
-        activeDilemma: null,
-        lastEventTick: -100,
-        commsLog: [],
-        activeConvoCrewId: null,
-      };
-      mission.stationEfficiency = computeStationEfficiency(mission.crewRoster.members);
+      mission.crewRoster = createCrewRoster(state.run.crew.map((c) => ({ ...c })));
+      mission.stationEfficiency = computeStationEfficiency(mission.crewRoster);
+
+      // ─── Apply route consequences ───
+      const rc = state.run.routeConsequences;
+
+      // Corridor burned: silent-transit missions start with +15 alert
+      if (rc.corridorBurned && mission.objective.family === "silent-transit") {
+        mission.networkAlertLevel = Math.min(100, mission.networkAlertLevel + 15);
+      }
+
+      // Ghost run streak: crew morale boost (+8 per ghost run)
+      if (rc.ghostRunCount > 0) {
+        for (const m of mission.crewRoster.members) {
+          if (m.alive) {
+            m.morale = Math.min(100, m.morale + rc.ghostRunCount * 8);
+          }
+        }
+      }
+
+      // High total kills: enemies start more alert
+      if (rc.totalKills >= 8) {
+        mission.networkAlertLevel = Math.min(100, mission.networkAlertLevel + 10);
+      }
+
+      // Artifact recovered: corruption resistance in final zone (reduce corruption gain rate)
+      if (rc.artifactRecovered && state.run.currentZoneId === state.run.zoneGraph.finalZone) {
+        // Signal ORPHEUS intel advantage via session flag
+        mission.sessionFlags.artifactIntel = true;
+      }
+
+      // Clean zone streak: better recruit quality (handled in recruit pool generation)
+
       return {
         ...state,
         screen: "mission",
@@ -125,7 +166,7 @@ export function campaignReducer(
     case "MISSION_ACTION": {
       if (!state.mission || !state.run) return state;
 
-      const nextMission = gameReducer(state.mission, action.action);
+      const nextMission = gameEngine.dispatch(state.mission, action.action);
 
       // Check if mission just ended
       const justEnded =
@@ -153,6 +194,26 @@ export function campaignReducer(
         const newDeaths = postMissionCrew.filter((m) => !m.alive).length -
           state.run.crew.filter((m) => !m.alive).length;
         const rng = createRng(state.run.seed + (state.run.zoneDepth + 1) * 4271);
+
+        // ─── Update route consequences ───
+        const prevRC = state.run.routeConsequences;
+        const missionKills = debrief.killsSubs + debrief.killsBoats;
+        const hadCrewLoss = debrief.crewLost.length > 0;
+        const updatedRC: RouteConsequences = {
+          ...prevRC,
+          totalKills: prevRC.totalKills + missionKills,
+          cleanZoneStreak: hadCrewLoss ? 0 : prevRC.cleanZoneStreak + 1,
+          // Silent corridor detected = corridor burned for future transit missions
+          corridorBurned: prevRC.corridorBurned || debrief.ending === "detected-extraction",
+          // November-7 data recovered
+          artifactRecovered: prevRC.artifactRecovered || debrief.ending === "artifact-secured",
+          // Ghost runs
+          ghostRunCount: prevRC.ghostRunCount + (debrief.ending === "ghost-extraction" ? 1 : 0),
+        };
+
+        // Better recruits for clean zone streaks
+        const recruitBonus = updatedRC.cleanZoneStreak >= 3 ? 3 : updatedRC.cleanZoneStreak >= 2 ? 2 : 1;
+
         const updatedRun: RunState = {
           ...state.run,
           completedZones: [...state.run.completedZones, state.run.currentZoneId!],
@@ -161,7 +222,8 @@ export function campaignReducer(
           corruption: Math.min(100, state.run.corruption + debrief.corruptionGained),
           crew: postMissionCrew,
           crewLostTotal: state.run.crewLostTotal + Math.max(0, newDeaths),
-          recruitPool: generateRecruitPool(rng, zone.tier, 2),
+          recruitPool: generateRecruitPool(rng, zone.tier, recruitBonus),
+          routeConsequences: updatedRC,
         };
 
         // Check if this was the final zone
