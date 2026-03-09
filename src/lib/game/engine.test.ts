@@ -210,6 +210,20 @@ describe("dialogue routing via terminal input", () => {
     expect(next.conversation.recentEntity).toBe("monster");
   });
 
+  it("surfaces the world directory for exploratory prompts", () => {
+    const state = createInitialState(26);
+    const next = gameReducer(state, { type: "TERMINAL_INPUT", input: "topics" });
+    const reply = next.transcript[next.transcript.length - 1]?.text.toLowerCase();
+    expect(reply).toMatch(/story threads|ask about mission|surroundings/);
+  });
+
+  it("routes surroundings to a descriptive environmental response", () => {
+    const state = createInitialState(27);
+    const next = gameReducer(state, { type: "TERMINAL_INPUT", input: "surroundings" });
+    const reply = next.transcript[next.transcript.length - 1]?.text.toLowerCase();
+    expect(reply).toMatch(/water|hull|array|silence|dark/);
+  });
+
   it("resolves follow-up 'what about it' using recent entity", () => {
     const state = createInitialState(25);
     const withTopic = gameReducer(state, { type: "TERMINAL_INPUT", input: "ask about monster" });
@@ -522,6 +536,17 @@ function makeContact(overrides: Partial<import("./types").Contact> & { id: strin
     detectionConfidence: 0,
     monsterStage: "dormant",
     detectionTimer: 0,
+    ambushRevealed: false,
+    noiseDecoyCount: 0,
+    patrolRoute: null,
+    patrolRouteIndex: 0,
+    helicopterCooldown: 0,
+    towedArrayAngle: 0,
+    spawnGroupId: null,
+    spawnRole: "lead" as const,
+    anchorX: 0,
+    anchorY: 0,
+    patrolRadius: 50,
     ...overrides,
   };
 }
