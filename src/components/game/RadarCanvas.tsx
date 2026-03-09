@@ -134,6 +134,68 @@ const PATH_MON_STRIKE: PathDef = [
   [-10, -6], [-6, -12],
 ];
 
+// Frigate — narrow fast warship with towed array line
+const PATH_FRIGATE: PathDef = [
+  [0, -14], [3, -10], [5, -4], [5, 2], [4, 8],
+  [2, 12], [0, 14], [-2, 12], [-4, 8], [-5, 2],
+  [-5, -4], [-3, -10],
+];
+const PATH_FRIGATE_ARRAY: PathDef = [
+  [0, 14], [0, 24], // towed array line (drawn as line, not filled)
+];
+
+// Hunter-killer — destroyer with helicopter pad on stern
+const PATH_HK: PathDef = [
+  [0, -16], [5, -12], [7, -4], [7, 4], [6, 10],
+  [4, 14], [0, 16], [-4, 14], [-6, 10], [-7, 4],
+  [-7, -4], [-5, -12],
+];
+const PATH_HK_PAD: PathDef = [
+  [-3, 8], [3, 8], [3, 14], [-3, 14],
+];
+
+// Ambush sub — angular pointed submarine
+const PATH_AMBUSH: PathDef = [
+  [0, -14], [3, -10], [4, -4], [4, 4], [3, 8],
+  [1, 10], [-1, 10], [-3, 8], [-4, 4], [-4, -4], [-3, -10],
+];
+
+// Noisemaker sub — submarine with trailing countermeasure
+const PATH_NMSUB: PathDef = [
+  [0, -12], [3, -8], [4, -4], [4, 4], [3, 8],
+  [2, 10], [-2, 10], [-3, 8], [-4, 4], [-4, -4], [-3, -8],
+];
+
+// Barnacle swarm — cluster of small circles (represented as jagged blob)
+const PATH_BARNACLE: PathDef = [
+  [0, -6], [3, -5], [5, -2], [6, 1], [5, 4],
+  [3, 6], [0, 7], [-3, 6], [-5, 4], [-6, 1], [-5, -2], [-3, -5],
+];
+
+// Leviathan — MASSIVE elongated shape (3x normal size)
+const PATH_LEVIATHAN: PathDef = [
+  [0, -36], [8, -30], [12, -20], [14, -8], [14, 8],
+  [12, 20], [8, 30], [0, 36], [-8, 30], [-12, 20],
+  [-14, 8], [-14, -8], [-12, -20], [-8, -30],
+];
+const PATH_LEVIATHAN_EYE: PathDef = [
+  [4, -12], [8, -10], [8, -6], [4, -8],
+];
+const PATH_LEVIATHAN_EYE2: PathDef = [
+  [-4, -12], [-8, -10], [-8, -6], [-4, -8],
+];
+
+// Sonobuoy — small pulsing diamond
+const PATH_SONOBUOY: PathDef = [
+  [0, -4], [3, 0], [0, 4], [-3, 0],
+];
+
+// Knuckle — turbulence swirl markers
+const PATH_KNUCKLE: PathDef = [
+  [0, -6], [4, -2], [2, 2], [6, 4],
+  [0, 6], [-4, 2], [-2, -2], [-6, -4],
+];
+
 // ─── Drawing helpers ────────────────────────────────────────────────────────────
 
 /** Draw a polygon path using lineTo (angular, no curves) */
@@ -393,6 +455,9 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
         ctx.restore();
       }
 
+      // ── Layer 5c: Environmental features ──────────────────────────────────
+      renderEnvironmentalFeatures(ctx, state, cxPx, cyPx, displayR, worldScale);
+
       // ── Layer 6: Contacts ─────────────────────────────────────────────────
       renderContacts(ctx, state, cxPx, cyPx, displayR, worldScale);
 
@@ -536,6 +601,158 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
     }
 
     // ── Contact rendering ───────────────────────────────────────────────────
+    function renderEnvironmentalFeatures(
+      ctx: CanvasRenderingContext2D,
+      st: GameState,
+      cxPx: number, cyPx: number,
+      displayR: number, wScale: number,
+    ) {
+      const headingRad = (st.player.heading * Math.PI) / 180;
+
+      // Helper: world coords to screen coords (relative to player, rotated by heading)
+      function worldToScreen(wx: number, wy: number): { sx: number; sy: number; inRange: boolean } {
+        const dx = wx - st.player.x;
+        const dy = wy - st.player.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > PING_RANGE * 1.2) return { sx: 0, sy: 0, inRange: false };
+        const worldAngle = Math.atan2(dy, dx);
+        const relAngle = worldAngle - headingRad + Math.PI / 2;
+        const screenDist = dist * wScale;
+        return {
+          sx: snap(cxPx + Math.sin(relAngle) * screenDist),
+          sy: snap(cyPx - Math.cos(relAngle) * screenDist),
+          inRange: true,
+        };
+      }
+
+      // ── Thermal vents — pulsing noise circles ──
+      for (const vent of st.thermalVents) {
+        if (vent.depth !== st.player.depth) continue;
+        const { sx, sy, inRange } = worldToScreen(vent.x, vent.y);
+        if (!inRange) continue;
+        const ventR = snap(vent.radius * wScale);
+        const pulse = 0.15 + 0.08 * Math.sin(st.tick * 0.12);
+        ctx.strokeStyle = `rgba(255, 160, 60, ${pulse})`;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 4]);
+        drawDashedRing(ctx, sx, sy, ventR, 16, 0.6);
+        ctx.setLineDash([]);
+        // Heat shimmer dots
+        ctx.fillStyle = `rgba(255, 120, 40, ${(pulse * 0.6).toFixed(2)})`;
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2 + st.tick * 0.04;
+          const r = ventR * 0.5;
+          ctx.fillRect(snap(sx + Math.cos(a) * r), snap(sy + Math.sin(a) * r), SNAP, SNAP);
+        }
+        // Label
+        ctx.save();
+        ctx.font = "bold 7px monospace";
+        ctx.fillStyle = "rgba(255, 160, 60, 0.4)";
+        ctx.textAlign = "center";
+        ctx.fillText("VENT", sx, sy + ventR + 10);
+        ctx.restore();
+      }
+
+      // ── Collapse walls — marked wall sections ──
+      for (const wall of st.collapseWalls) {
+        if (wall.depth !== st.player.depth) continue;
+        const { sx, sy, inRange } = worldToScreen(wall.x, wall.y);
+        if (!inRange) continue;
+        const wallR = snap(wall.radius * wScale);
+        if (wall.collapsed) {
+          // Collapsed: solid block
+          ctx.fillStyle = "rgba(255, 60, 60, 0.2)";
+          ctx.fillRect(sx - wallR / 2, sy - wallR / 2, wallR, wallR);
+          ctx.strokeStyle = "rgba(255, 60, 60, 0.4)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(sx - wallR / 2, sy - wallR / 2, wallR, wallR);
+        } else {
+          // Intact but weak: dashed X marker
+          ctx.strokeStyle = "rgba(255, 200, 60, 0.3)";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          ctx.moveTo(sx - 4, sy - 4); ctx.lineTo(sx + 4, sy + 4);
+          ctx.moveTo(sx + 4, sy - 4); ctx.lineTo(sx - 4, sy + 4);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // ── Sonobuoys — pulsing diamonds ──
+      for (const sb of st.sonobuoys) {
+        const { sx, sy, inRange } = worldToScreen(sb.x, sb.y);
+        if (!inRange) continue;
+        const pulse = 0.5 + 0.4 * Math.sin(st.tick * 0.5 + sb.x * 0.1);
+        const sbCol = `rgba(255, 200, 80, ${pulse.toFixed(2)})`;
+        ctx.save();
+        ctx.translate(sx, sy);
+        drawPath(ctx, PATH_SONOBUOY);
+        ctx.strokeStyle = sbCol;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        // Ping ring
+        const ringR = snap(4 + (st.tick % 8) * 0.8);
+        ctx.strokeStyle = `rgba(255, 200, 80, ${(0.3 * (1 - (st.tick % 8) / 8)).toFixed(2)})`;
+        drawDashedRing(ctx, 0, 0, ringR, 8, 0.6);
+        ctx.restore();
+      }
+
+      // ── Knuckles — turbulence swirls ──
+      for (const k of st.knuckles) {
+        if (k.depth !== st.player.depth) continue;
+        const { sx, sy, inRange } = worldToScreen(k.x, k.y);
+        if (!inRange) continue;
+        const fade = k.ticksRemaining / 10;
+        const kCol = `rgba(92, 255, 192, ${(fade * 0.5).toFixed(2)})`;
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(st.tick * 0.1);
+        drawPath(ctx, PATH_KNUCKLE);
+        ctx.strokeStyle = kCol;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+        // Label
+        ctx.save();
+        ctx.font = "bold 6px monospace";
+        ctx.fillStyle = `rgba(92, 255, 192, ${(fade * 0.3).toFixed(2)})`;
+        ctx.textAlign = "center";
+        ctx.fillText("KNK", sx, sy + 10);
+        ctx.restore();
+      }
+
+      // ── Noise clouds — fuzzy circular regions ──
+      for (const nc of st.noiseClouds) {
+        const { sx, sy, inRange } = worldToScreen(nc.x, nc.y);
+        if (!inRange) continue;
+        const ncR = snap(nc.radius * wScale);
+        const fade = nc.ticksRemaining / 15;
+        ctx.fillStyle = `rgba(255, 255, 200, ${(fade * 0.08).toFixed(2)})`;
+        ctx.beginPath();
+        for (let i = 0; i <= 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const jitter = 1 + 0.15 * Math.sin(st.tick * 0.3 + i);
+          const px = snap(sx + Math.cos(a) * ncR * jitter);
+          const py = snap(sy + Math.sin(a) * ncR * jitter);
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.fill();
+        // Static noise dots inside
+        ctx.fillStyle = `rgba(255, 255, 200, ${(fade * 0.15).toFixed(2)})`;
+        const seed = (st.tick * 13 + nc.x * 7) >>> 0;
+        for (let i = 0; i < 12; i++) {
+          const nx = ((seed * (i * 2 + 1) * 2654435769) >>> 0) / 4294967296;
+          const ny = ((seed * (i * 2 + 3) * 2246822519) >>> 0) / 4294967296;
+          const px = snap(sx + (nx - 0.5) * ncR * 2);
+          const py = snap(sy + (ny - 0.5) * ncR * 2);
+          if (Math.hypot(px - sx, py - sy) < ncR) {
+            ctx.fillRect(px, py, SNAP, SNAP);
+          }
+        }
+      }
+    }
+
     function renderContacts(
       ctx: CanvasRenderingContext2D,
       st: GameState,
@@ -548,16 +765,22 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
         const snapshot = getContactSnapshot(st, contact);
         const fadedEcho = contact.revealedTicks > 0 && contact.revealedTicks < 4;
         const monsterClose = contact.type === "monster" && snapshot.distance < 25;
-        const surfaceVisible = (contact.type === "boat" || contact.type === "destroyer") &&
+        const surfaceVisible = (contact.type === "boat" || contact.type === "destroyer" ||
+          contact.type === "frigate" || contact.type === "hunter-killer") &&
           (contact.revealedTicks > 0 || contact.seenByPeriscope);
         const echoHunterVisible = contact.type === "echo-hunter" && contact.revealedTicks > 0;
         const depthWormVisible = contact.type === "depth-worm";
         const choirVisible = contact.type === "the-choir" && snapshot.distance < 60;
         const mimicVisible = contact.type === "mimic" && (contact.revealedTicks > 0 || snapshot.visible);
         const decoyVisible = contact.type === "decoy" && contact.alive;
+        const leviathanVisible = contact.type === "leviathan" && snapshot.distance < PING_RANGE * 1.5;
+        const barnacleVisible = contact.type === "barnacle-swarm" && snapshot.distance < 30;
+        const ambushVisible = contact.type === "ambush-sub" && (contact.ambushRevealed || contact.revealedTicks > 0);
+        const noisemakerVisible = contact.type === "noisemaker-sub" && (contact.revealedTicks > 0 || snapshot.visible);
 
         if (!snapshot.visible && !fadedEcho && !monsterClose && !surfaceVisible &&
-          !echoHunterVisible && !depthWormVisible && !choirVisible && !mimicVisible && !decoyVisible) continue;
+          !echoHunterVisible && !depthWormVisible && !choirVisible && !mimicVisible && !decoyVisible &&
+          !leviathanVisible && !barnacleVisible && !ambushVisible && !noisemakerVisible) continue;
 
         const plotDist = Math.min(snapshot.distance, PING_RANGE * 0.98);
         const relBrgRad = ((snapshot.relativeBearing - 90) * Math.PI) / 180;
@@ -709,7 +932,6 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
         }
         case "obstacle": {
           drawSilhouette(ctx, PATH_OBSTACLE, x, y, 0, "rgba(0, 255, 60, 0.2)");
-          // Blocky rocky texture dots
           ctx.save();
           ctx.fillStyle = "rgba(0, 255, 60, 0.1)";
           for (let i = 0; i < 6; i++) {
@@ -718,6 +940,84 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
             ctx.fillRect(x + ox, y + oy, SNAP, SNAP);
           }
           ctx.restore();
+          break;
+        }
+        case "frigate": {
+          const col = contact.aiState === "attack" ? COL_CONTACT_DANGER : COL_CONTACT_ALERT;
+          drawSilhouette(ctx, PATH_FRIGATE, x, y, headingRad, col);
+          // Towed array line behind
+          ctx.save();
+          ctx.translate(snap(x), snap(y));
+          ctx.rotate(headingRad);
+          ctx.strokeStyle = brighten(col, -0.2);
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          ctx.moveTo(0, snap(14));
+          ctx.lineTo(0, snap(28));
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+          drawLabel(ctx, "FF", x, y + 18, col);
+          break;
+        }
+        case "hunter-killer": {
+          const col = contact.aiState === "attack" ? COL_CONTACT_DANGER : COL_CONTACT_ALERT;
+          drawSilhouette(ctx, PATH_HK, x, y, headingRad, col, 1, [PATH_HK_PAD], brighten(col, 0.3));
+          drawLabel(ctx, "HK", x, y + 20, col);
+          break;
+        }
+        case "ambush-sub": {
+          if (!contact.ambushRevealed && contact.revealedTicks <= 0) break; // invisible
+          const col = contact.aiState === "attack" ? COL_CONTACT_DANGER : COL_CONTACT;
+          drawSilhouette(ctx, PATH_AMBUSH, x, y, headingRad, col);
+          drawLabel(ctx, contact.ambushRevealed ? "A!" : "a", x, y + 14, col);
+          break;
+        }
+        case "noisemaker-sub": {
+          const col = contact.aiState === "attack" || contact.aiState === "firing-solution"
+            ? COL_CONTACT_DANGER : contact.aiState === "track" ? COL_CONTACT_ALERT : COL_CONTACT;
+          drawSilhouette(ctx, PATH_NMSUB, x, y, headingRad, col);
+          // Show trailing countermeasure dots
+          ctx.save();
+          ctx.translate(snap(x), snap(y));
+          ctx.rotate(headingRad);
+          ctx.fillStyle = brighten(col, -0.3);
+          for (let i = 0; i < contact.noiseDecoyCount; i++) {
+            ctx.fillRect(snap(-4 + i * 4), snap(14), SNAP, SNAP);
+          }
+          ctx.restore();
+          drawLabel(ctx, "NM", x, y + 16, col);
+          break;
+        }
+        case "barnacle-swarm": {
+          // Organic cluster — pulsing dots
+          const pulse = 0.5 + 0.3 * Math.sin(st.tick * 0.15);
+          const bCol = `rgba(120, 180, 80, ${pulse.toFixed(2)})`;
+          drawSilhouette(ctx, PATH_BARNACLE, x, y, st.tick * 0.02, bCol, 0.8);
+          // Individual barnacle dots
+          ctx.save();
+          ctx.fillStyle = `rgba(80, 200, 60, ${(pulse * 0.6).toFixed(2)})`;
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2 + st.tick * 0.05;
+            const r = 3 + 2 * Math.sin(st.tick * 0.1 + i * 1.5);
+            ctx.fillRect(snap(x + Math.cos(a) * r), snap(y + Math.sin(a) * r), SNAP, SNAP);
+          }
+          ctx.restore();
+          drawLabel(ctx, "BRN", x, y + 12, bCol);
+          break;
+        }
+        case "leviathan": {
+          // Massive creature — always pulsing, deeply unsettling
+          const levPulse = 1 + 0.06 * Math.sin(st.tick * 0.1);
+          const levAlpha = 0.5 + 0.3 * Math.sin(st.tick * 0.08);
+          const levCol = `rgba(200, 60, 255, ${levAlpha.toFixed(2)})`;
+          drawSilhouette(ctx, PATH_LEVIATHAN, x, y, headingRad, levCol, levPulse);
+          // Eyes
+          const eyeCol = `rgba(255, 200, 60, ${(levAlpha + 0.2).toFixed(2)})`;
+          drawSilhouette(ctx, PATH_LEVIATHAN_EYE, x, y, headingRad, eyeCol);
+          drawSilhouette(ctx, PATH_LEVIATHAN_EYE2, x, y, headingRad, eyeCol);
+          drawLabel(ctx, "LEVIATHAN", x, y + 42, levCol);
           break;
         }
       }
@@ -729,9 +1029,9 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
       lockProgress: number, tick: number,
       st: GameState,
     ) {
-      const locked = lockProgress >= 100;
       const tType = st.loadoutMods.torpedoType;
-      const threshold = tType === "guided" ? 70 : 100;
+      const threshold = tType === "guided" ? 74 : 88;
+      const locked = lockProgress >= threshold;
       const fireReady = lockProgress >= threshold;
       const col = fireReady ? COL_TARGET_LOCK : COL_TARGET_TRACK;
       const size = fireReady ? 18 : 16;
