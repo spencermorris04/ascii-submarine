@@ -8,6 +8,8 @@ export const DEFAULT_LOADOUT: Loadout = {
   torpedoType: "standard",
   stealthCoating: false,
   decoyCount: 0,
+  noisemakerTorpedoes: 0,
+  passiveSonarUnlocked: false,
 };
 
 export interface UpgradeDefinition {
