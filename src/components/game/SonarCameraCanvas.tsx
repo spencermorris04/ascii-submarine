@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef } from "react";
-import type { GameState, Contact } from "@/lib/game/types";
+import type { Contact, DepthBand, GameState } from "@/lib/game/types";
 import { getContactSnapshot, PING_RANGE } from "@/lib/game/engine";
 import { terrainSDF3D } from "@/lib/game/terrain";
 
@@ -12,13 +12,453 @@ const INT_H = 120;
 const FOV_DEG = 90;
 const FOV_RAD = (FOV_DEG * Math.PI) / 180;
 const VIEW_DIST = PING_RANGE; // 88 units
-const SNAP_MS = 2000; // 2 seconds between captures
 const MARCH_STEPS = 64;
 const MARCH_MIN = 0.4;
-const PROJ_K = 1100; // Projection constant for tunnel geometry
 const FLOOR_CEIL_STEPS = 12; // Samples along ray for floor/ceiling rendering
 const SCAN_NEAR = 4;
 const LATERAL_SAMPLES = 72;
+
+type XRayDepthStyle = {
+  hasCeiling: boolean;
+  hasFloor: boolean;
+  horizonFrac: number;
+  tightness: number;
+  projK: number;
+  vertScale: number;
+  ambient: number;
+  floorGain: number;
+  sliceCount: number;
+  sampleSpanScale: number;
+  brightMul: number;
+  noiseAdd: number;
+  dropoutAdd: number;
+  bandsAdd: number;
+  vignetteAdd: number;
+  tintShift: [number, number, number];
+};
+
+type XRayTerrainStyle = {
+  marchSteps: number;
+  marchMin: number;
+  floorCeilSteps: number;
+  openingScale: number;
+  cavernCutoff: number;
+  ringSegments: number;
+  shellArch: number;
+  shellFill: number;
+  shellRib: number;
+  shellHaze: number;
+  wallBrightness: number;
+  wallContrast: number;
+  dither: number;
+};
+
+type XRayContactStyle = {
+  scaleMul: number;
+  minScale: number;
+  maxScale: number;
+  brightnessFloor: number;
+  brightnessFalloff: number;
+  stemBrightness: number;
+};
+
+type XRayImageStyle = {
+  bright: number;
+  noise: number;
+  dropout: number;
+  bands: number;
+  vignette: number;
+  tint: [number, number, number];
+  posterizeSteps: number;
+  scanShifts: number;
+  bandHeight: number;
+  interFrameBrightNoise: number;
+  interFrameDarkNoise: number;
+  exposureMs: number;
+  exposureColor: string;
+  background: string;
+  crosshairColor: string;
+  hudColor: string;
+  labelColor: string;
+  scanlineAlpha: number;
+};
+
+type XRayStyleConfig = {
+  label: string;
+  shortLabel: string;
+  tagline: string;
+  snapshotMs: number;
+  terrain: XRayTerrainStyle;
+  contacts: XRayContactStyle;
+  image: XRayImageStyle;
+  depth: Record<DepthBand, XRayDepthStyle>;
+};
+
+type ResolvedXRayImageStyle = XRayImageStyle & {
+  tint: [number, number, number];
+};
+
+export type XRayStylePreset = "survey" | "combat" | "spectral" | "pressure";
+
+export const XRAY_STYLE_OPTIONS: Array<{
+  id: XRayStylePreset;
+  label: string;
+  shortLabel: string;
+  tagline: string;
+}> = [
+  { id: "survey", label: "Survey Grid", shortLabel: "SRV", tagline: "Wideband terrain scan" },
+  { id: "combat", label: "Threat Imager", shortLabel: "LCK", tagline: "Aggressive contact framing" },
+  { id: "spectral", label: "Spectral Lattice", shortLabel: "GHO", tagline: "Ghosted tunnel contours" },
+  { id: "pressure", label: "Pressure Cathode", shortLabel: "PRS", tagline: "High-noise abyss filter" },
+];
+
+const BASE_DEPTH_STYLE: Record<DepthBand, XRayDepthStyle> = {
+  surface: {
+    hasCeiling: false,
+    hasFloor: false,
+    horizonFrac: 0.45,
+    tightness: 0,
+    projK: 76,
+    vertScale: 0.34,
+    ambient: 0.015,
+    floorGain: 0,
+    sliceCount: 26,
+    sampleSpanScale: 1.3,
+    brightMul: 1.18,
+    noiseAdd: 0,
+    dropoutAdd: 0,
+    bandsAdd: 0,
+    vignetteAdd: 0.02,
+    tintShift: [8, 0, 20],
+  },
+  periscope: {
+    hasCeiling: false,
+    hasFloor: true,
+    horizonFrac: 0.42,
+    tightness: 0.18,
+    projK: 84,
+    vertScale: 0.46,
+    ambient: 0.01,
+    floorGain: 0.55,
+    sliceCount: 26,
+    sampleSpanScale: 1.32,
+    brightMul: 1.08,
+    noiseAdd: 0.01,
+    dropoutAdd: 2,
+    bandsAdd: 0,
+    vignetteAdd: 0.03,
+    tintShift: [0, 8, -10],
+  },
+  deep: {
+    hasCeiling: true,
+    hasFloor: true,
+    horizonFrac: 0.5,
+    tightness: 0.6,
+    projK: 94,
+    vertScale: 0.58,
+    ambient: 0.005,
+    floorGain: 1,
+    sliceCount: 28,
+    sampleSpanScale: 1.36,
+    brightMul: 1,
+    noiseAdd: 0.02,
+    dropoutAdd: 5,
+    bandsAdd: 1,
+    vignetteAdd: 0.06,
+    tintShift: [0, 12, -16],
+  },
+  abyss: {
+    hasCeiling: true,
+    hasFloor: true,
+    horizonFrac: 0.55,
+    tightness: 1,
+    projK: 104,
+    vertScale: 0.64,
+    ambient: 0.003,
+    floorGain: 1,
+    sliceCount: 24,
+    sampleSpanScale: 1.18,
+    brightMul: 0.86,
+    noiseAdd: 0.04,
+    dropoutAdd: 10,
+    bandsAdd: 2,
+    vignetteAdd: 0.12,
+    tintShift: [-14, -12, -18],
+  },
+};
+
+const BASE_TERRAIN_STYLE: XRayTerrainStyle = {
+  marchSteps: MARCH_STEPS,
+  marchMin: MARCH_MIN,
+  floorCeilSteps: FLOOR_CEIL_STEPS,
+  openingScale: 1,
+  cavernCutoff: 38,
+  ringSegments: 13,
+  shellArch: 0.14,
+  shellFill: 0.03,
+  shellRib: 0.05,
+  shellHaze: 0.018,
+  wallBrightness: 1,
+  wallContrast: 1,
+  dither: 0.05,
+};
+
+const BASE_CONTACT_STYLE: XRayContactStyle = {
+  scaleMul: 1,
+  minScale: 0.28,
+  maxScale: 3.1,
+  brightnessFloor: 0.24,
+  brightnessFalloff: 0.42,
+  stemBrightness: 0.22,
+};
+
+const BASE_IMAGE_STYLE: XRayImageStyle = {
+  bright: 1.05,
+  noise: 0.02,
+  dropout: 2,
+  bands: 0,
+  vignette: 0.16,
+  tint: [35, 220, 90],
+  posterizeSteps: 8,
+  scanShifts: 1,
+  bandHeight: 1,
+  interFrameBrightNoise: 25,
+  interFrameDarkNoise: 12,
+  exposureMs: 700,
+  exposureColor: "220, 255, 240",
+  background: "#020806",
+  crosshairColor: "rgba(0, 255, 60, 0.3)",
+  hudColor: "rgba(0, 255, 60, 0.25)",
+  labelColor: "rgba(140, 255, 183, 0.45)",
+  scanlineAlpha: 0.09,
+};
+
+function mergeDepthStyle(overrides: Partial<Record<DepthBand, Partial<XRayDepthStyle>>>): Record<DepthBand, XRayDepthStyle> {
+  return {
+    surface: { ...BASE_DEPTH_STYLE.surface, ...overrides.surface },
+    periscope: { ...BASE_DEPTH_STYLE.periscope, ...overrides.periscope },
+    deep: { ...BASE_DEPTH_STYLE.deep, ...overrides.deep },
+    abyss: { ...BASE_DEPTH_STYLE.abyss, ...overrides.abyss },
+  };
+}
+
+const XRAY_STYLE_CONFIG: Record<XRayStylePreset, XRayStyleConfig> = {
+  survey: {
+    label: "Survey Grid",
+    shortLabel: "SRV",
+    tagline: "Wideband terrain scan",
+    snapshotMs: 1400,
+    terrain: {
+      ...BASE_TERRAIN_STYLE,
+      shellArch: 0.12,
+      shellFill: 0.024,
+      shellRib: 0.04,
+      shellHaze: 0.014,
+      wallContrast: 0.94,
+      dither: 0.04,
+    },
+    contacts: {
+      ...BASE_CONTACT_STYLE,
+      brightnessFalloff: 0.38,
+      stemBrightness: 0.18,
+    },
+    image: {
+      ...BASE_IMAGE_STYLE,
+      bright: 1.16,
+      noise: 0.018,
+      tint: [70, 235, 190],
+      posterizeSteps: 9,
+      interFrameBrightNoise: 20,
+      interFrameDarkNoise: 8,
+      crosshairColor: "rgba(132, 255, 214, 0.38)",
+      hudColor: "rgba(132, 255, 214, 0.35)",
+      labelColor: "rgba(156, 255, 221, 0.58)",
+      scanlineAlpha: 0.06,
+    },
+    depth: mergeDepthStyle({
+      surface: { brightMul: 1.24, tintShift: [16, 6, 26] },
+      periscope: { brightMul: 1.14, noiseAdd: 0.006, tintShift: [8, 12, -4] },
+      deep: { brightMul: 1.02, noiseAdd: 0.012, bandsAdd: 0, tintShift: [0, 18, -6] },
+      abyss: { brightMul: 0.92, noiseAdd: 0.02, vignetteAdd: 0.08, tintShift: [-6, 0, -2] },
+    }),
+  },
+  combat: {
+    label: "Threat Imager",
+    shortLabel: "LCK",
+    tagline: "Aggressive contact framing",
+    snapshotMs: 950,
+    terrain: {
+      ...BASE_TERRAIN_STYLE,
+      shellArch: 0.18,
+      shellFill: 0.05,
+      shellRib: 0.08,
+      shellHaze: 0.022,
+      wallBrightness: 1.08,
+      wallContrast: 1.16,
+      dither: 0.035,
+    },
+    contacts: {
+      ...BASE_CONTACT_STYLE,
+      scaleMul: 1.08,
+      maxScale: 3.4,
+      brightnessFloor: 0.3,
+      brightnessFalloff: 0.35,
+      stemBrightness: 0.3,
+    },
+    image: {
+      ...BASE_IMAGE_STYLE,
+      bright: 1.12,
+      noise: 0.03,
+      dropout: 4,
+      bands: 1,
+      vignette: 0.22,
+      tint: [255, 135, 48],
+      posterizeSteps: 7,
+      scanShifts: 2,
+      interFrameBrightNoise: 28,
+      interFrameDarkNoise: 14,
+      exposureColor: "255, 236, 215",
+      background: "#090403",
+      crosshairColor: "rgba(255, 164, 104, 0.4)",
+      hudColor: "rgba(255, 180, 112, 0.3)",
+      labelColor: "rgba(255, 190, 128, 0.62)",
+      scanlineAlpha: 0.08,
+    },
+    depth: mergeDepthStyle({
+      surface: { brightMul: 1.18, tintShift: [0, -12, -16] },
+      periscope: { tightness: 0.2, brightMul: 1.1, tintShift: [-18, -8, -16] },
+      deep: { brightMul: 1.04, noiseAdd: 0.014, dropoutAdd: 3, tintShift: [-30, -20, -16] },
+      abyss: { brightMul: 0.9, noiseAdd: 0.03, dropoutAdd: 6, bandsAdd: 1, tintShift: [-40, -18, -16] },
+    }),
+  },
+  spectral: {
+    label: "Spectral Lattice",
+    shortLabel: "GHO",
+    tagline: "Ghosted tunnel contours",
+    snapshotMs: 2200,
+    terrain: {
+      ...BASE_TERRAIN_STYLE,
+      cavernCutoff: 42,
+      shellArch: 0.22,
+      shellFill: 0.06,
+      shellRib: 0.07,
+      shellHaze: 0.03,
+      wallBrightness: 0.92,
+      wallContrast: 0.84,
+      dither: 0.06,
+    },
+    contacts: {
+      ...BASE_CONTACT_STYLE,
+      scaleMul: 1.12,
+      minScale: 0.32,
+      brightnessFloor: 0.2,
+      brightnessFalloff: 0.45,
+      stemBrightness: 0.16,
+    },
+    image: {
+      ...BASE_IMAGE_STYLE,
+      bright: 0.98,
+      noise: 0.05,
+      dropout: 6,
+      bands: 2,
+      vignette: 0.28,
+      tint: [162, 255, 242],
+      posterizeSteps: 10,
+      scanShifts: 3,
+      bandHeight: 2,
+      interFrameBrightNoise: 34,
+      interFrameDarkNoise: 18,
+      exposureColor: "232, 255, 252",
+      background: "#031013",
+      crosshairColor: "rgba(150, 255, 240, 0.34)",
+      hudColor: "rgba(150, 255, 240, 0.24)",
+      labelColor: "rgba(184, 255, 250, 0.64)",
+      scanlineAlpha: 0.07,
+    },
+    depth: mergeDepthStyle({
+      surface: { brightMul: 1.08, noiseAdd: 0.01, vignetteAdd: 0.04, tintShift: [32, 0, 16] },
+      periscope: { brightMul: 1.02, noiseAdd: 0.016, tintShift: [28, 10, 8] },
+      deep: { brightMul: 0.94, noiseAdd: 0.024, bandsAdd: 1, tintShift: [10, 12, 20] },
+      abyss: { brightMul: 0.84, noiseAdd: 0.038, dropoutAdd: 8, bandsAdd: 2, vignetteAdd: 0.16, tintShift: [0, 0, 24] },
+    }),
+  },
+  pressure: {
+    label: "Pressure Cathode",
+    shortLabel: "PRS",
+    tagline: "High-noise abyss filter",
+    snapshotMs: 2600,
+    terrain: {
+      ...BASE_TERRAIN_STYLE,
+      cavernCutoff: 34,
+      openingScale: 0.94,
+      shellArch: 0.16,
+      shellFill: 0.04,
+      shellRib: 0.06,
+      shellHaze: 0.016,
+      wallBrightness: 1.04,
+      wallContrast: 1.1,
+    },
+    contacts: {
+      ...BASE_CONTACT_STYLE,
+      scaleMul: 0.96,
+      brightnessFloor: 0.18,
+      brightnessFalloff: 0.5,
+      stemBrightness: 0.14,
+    },
+    image: {
+      ...BASE_IMAGE_STYLE,
+      bright: 0.84,
+      noise: 0.068,
+      dropout: 10,
+      bands: 2,
+      vignette: 0.34,
+      tint: [22, 190, 112],
+      posterizeSteps: 6,
+      scanShifts: 3,
+      bandHeight: 2,
+      interFrameBrightNoise: 24,
+      interFrameDarkNoise: 18,
+      exposureColor: "205, 255, 222",
+      background: "#010504",
+      crosshairColor: "rgba(96, 255, 160, 0.24)",
+      hudColor: "rgba(96, 255, 160, 0.2)",
+      labelColor: "rgba(120, 255, 172, 0.44)",
+      scanlineAlpha: 0.11,
+    },
+    depth: mergeDepthStyle({
+      surface: { brightMul: 1, noiseAdd: 0.012, dropoutAdd: 2, tintShift: [-8, -6, -10] },
+      periscope: { brightMul: 0.94, tightness: 0.24, noiseAdd: 0.02, dropoutAdd: 3, tintShift: [-6, -10, -8] },
+      deep: { brightMul: 0.88, noiseAdd: 0.03, dropoutAdd: 5, bandsAdd: 1, tintShift: [-12, -14, -10] },
+      abyss: { brightMul: 0.76, noiseAdd: 0.05, dropoutAdd: 9, bandsAdd: 2, vignetteAdd: 0.18, tintShift: [-16, -20, -14] },
+    }),
+  },
+};
+
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function resolveImageStyle(
+  style: XRayStyleConfig,
+  depthStyle: XRayDepthStyle,
+  corruption: number,
+): ResolvedXRayImageStyle {
+  const corruptionFactor = corruption / 100;
+  return {
+    ...style.image,
+    bright: style.image.bright * depthStyle.brightMul,
+    noise: style.image.noise + depthStyle.noiseAdd + corruptionFactor * 0.018,
+    dropout: Math.round(style.image.dropout + depthStyle.dropoutAdd + corruptionFactor * 6),
+    bands: Math.round(style.image.bands + depthStyle.bandsAdd + corruptionFactor * 2),
+    vignette: style.image.vignette + depthStyle.vignetteAdd + corruptionFactor * 0.08,
+    scanShifts: style.image.scanShifts + Math.round(corruptionFactor * 2),
+    tint: [
+      clamp(style.image.tint[0] + depthStyle.tintShift[0], 0, 255),
+      clamp(style.image.tint[1] + depthStyle.tintShift[1], 0, 255),
+      clamp(style.image.tint[2] + depthStyle.tintShift[2], 0, 255),
+    ],
+  };
+}
 
 // ─── Bayer 4×4 ordered dithering (normalized -0.5 … +0.5) ───────────────────
 
@@ -139,6 +579,67 @@ const F_MON_STRIKE: Poly = [
   [-14, -22], [-8, -14], [0, -28], [8, -14], [14, -22],
   [18, -10], [24, -16], [30, -6], [32, 8], [28, 18],
   [16, 16], [8, 22], [0, 24], [-8, 22], [-16, 16],
+];
+
+// ─── New front-facing silhouettes ──────────────────────────────────────────────
+
+// Frigate — narrow warship with trailing array
+const F_FRIGATE: Poly = [
+  [-18, 10], [-20, 4], [-18, -2], [-14, -6], [-10, -8],
+  [-6, -10], [-3, -12], [3, -12], [6, -10], [10, -8],
+  [14, -6], [18, -2], [20, 4], [18, 10],
+];
+
+// Hunter-killer — wide destroyer with helicopter pad
+const F_HK: Poly = [
+  [-22, 10], [-24, 4], [-22, -2], [-18, -6], [-14, -8],
+  [-10, -10], [-6, -14], [-2, -16], [2, -16], [6, -14],
+  [10, -10], [14, -8], [18, -6], [22, -2], [24, 4], [22, 10],
+];
+const F_HK_HELO: Poly = [
+  [-6, -16], [-4, -22], [4, -22], [6, -16], // helicopter silhouette on pad
+];
+
+// Ambush sub — angular pointed hull
+const F_AMBUSH: Poly = [
+  [-10, 6], [-12, 2], [-12, -4], [-8, -8],
+  [-4, -12], [0, -16], [4, -12], [8, -8],
+  [12, -4], [12, 2], [10, 6],
+];
+
+// Noisemaker sub — submarine with trailing countermeasure pods
+const F_NMSUB: Poly = [
+  [-12, 8], [-14, 4], [-14, -2], [-12, -6], [-8, -8],
+  [-4, -10], [0, -14], [4, -10], [8, -8],
+  [12, -6], [14, -2], [14, 4], [12, 8],
+];
+
+// Barnacle swarm — organic creeping mass
+const F_BARNACLE: Poly = [
+  [-16, 8], [-18, 2], [-14, -6], [-10, -10], [-6, -8],
+  [-2, -12], [2, -12], [6, -8], [10, -10], [14, -6],
+  [18, 2], [16, 8], [10, 10], [4, 12], [-4, 12], [-10, 10],
+];
+
+// Leviathan — ENORMOUS silhouette filling most of viewport
+const F_LEVIATHAN: Poly = [
+  [-40, 24], [-48, 16], [-52, 4], [-50, -8], [-44, -18],
+  [-36, -26], [-24, -32], [-12, -36], [0, -38],
+  [12, -36], [24, -32], [36, -26], [44, -18],
+  [50, -8], [52, 4], [48, 16], [40, 24],
+  [28, 22], [16, 26], [0, 28], [-16, 26], [-28, 22],
+];
+// Leviathan eyes
+const F_LEVIATHAN_EYE_L: Poly = [
+  [-18, -14], [-14, -18], [-10, -14], [-14, -10],
+];
+const F_LEVIATHAN_EYE_R: Poly = [
+  [10, -14], [14, -18], [18, -14], [14, -10],
+];
+
+// Sonobuoy — small pinging device
+const F_SONOBUOY: Poly = [
+  [-3, 3], [-4, 0], [-3, -3], [0, -4], [3, -3], [4, 0], [3, 3], [0, 4],
 ];
 
 // ─── Buffer rendering helpers ────────────────────────────────────────────────
@@ -273,9 +774,10 @@ interface Props {
   width: number;
   height: number;
   corruption: number;
+  preset?: XRayStylePreset;
 }
 
-export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
+export function SonarCameraCanvas({ state, width, height, corruption, preset = "survey" }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef(0);
   const snapTimeRef = useRef(0);
@@ -302,6 +804,9 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
     const octx = off.getContext("2d", { alpha: false })!;
     octx.imageSmoothingEnabled = false;
     const buf = new Float32Array(INT_W * INT_H);
+    const styleConfig = XRAY_STYLE_CONFIG[preset];
+    snapImgRef.current = null;
+    snapTimeRef.current = 0;
 
     // ── Snapshot capture ─────────────────────────────────────────────────────
     function capture() {
@@ -310,6 +815,9 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
       const py = state.player.y;
       const hRad = (state.player.heading * Math.PI) / 180;
       const tick = state.tick;
+      const depthStyle = styleConfig.depth[state.player.depth];
+      const terrainStyle = styleConfig.terrain;
+      const imageStyle = resolveImageStyle(styleConfig, depthStyle, corruption);
 
       // ── 1. Raycasting terrain ──────────────────────────────────────────────
       // Each depth band is a fundamentally different environment:
@@ -319,16 +827,12 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
       //   Abyss: crushing tight tunnels, walls close in, claustrophobic
       const depth = state.player.depth;
 
-      // Whether ceiling exists at this depth
-      const hasCeiling = depth === "deep" || depth === "abyss";
-      // Whether floor exists
-      const hasFloor = depth !== "surface";
-      // Horizon line (where the "eye level" sits)
-      const horizon = Math.floor(INT_H * ({ surface: 0.45, periscope: 0.42, deep: 0.50, abyss: 0.55 }[depth]));
-      // Tunnel tightness (how much floor/ceiling close in)
-      const tightness = { surface: 0, periscope: 0.15, deep: 0.6, abyss: 1.0 }[depth];
-      const projK = ({ surface: 76, periscope: 84, deep: 94, abyss: 104 }[depth]);
-      const vertScale = ({ surface: 0.34, periscope: 0.46, deep: 0.58, abyss: 0.64 }[depth]);
+      const hasCeiling = depthStyle.hasCeiling;
+      const hasFloor = depthStyle.hasFloor;
+      const horizon = Math.floor(INT_H * depthStyle.horizonFrac);
+      const tightness = depthStyle.tightness;
+      const projK = depthStyle.projK;
+      const vertScale = depthStyle.vertScale;
       const fwdX = Math.cos(hRad);
       const fwdY = Math.sin(hRad);
       const rightX = -Math.sin(hRad);
@@ -359,7 +863,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
         let prevSD = -1;
         const samples: { dist: number; sdf: number }[] = [];
 
-        for (let s = 0; s < MARCH_STEPS; s++) {
+        for (let s = 0; s < terrainStyle.marchSteps; s++) {
           const wx = px + rdx * dist;
           const wy = py + rdy * dist;
           const sd = terrainSDF3D(wx, wy, depth);
@@ -367,15 +871,15 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
           if (sd > 0) { hitDist = dist; break; }
 
           // Collect samples for floor/ceiling (only if this depth has them)
-          if ((hasFloor || hasCeiling) && samples.length < FLOOR_CEIL_STEPS) {
-            const interval = VIEW_DIST / FLOOR_CEIL_STEPS;
+          if ((hasFloor || hasCeiling) && samples.length < terrainStyle.floorCeilSteps) {
+            const interval = VIEW_DIST / terrainStyle.floorCeilSteps;
             if (dist >= (samples.length + 1) * interval * 0.5) {
               samples.push({ dist, sdf: sd });
             }
           }
 
           prevSD = sd;
-          const stepSize = Math.max(MARCH_MIN, -sd * 0.9);
+          const stepSize = Math.max(terrainStyle.marchMin, -sd * 0.9);
           dist += stepSize;
           if (dist > VIEW_DIST) break;
         }
@@ -391,7 +895,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
             const tunnelR = Math.max(1, -samp.sdf);
             // Skip floor/ceiling in open areas — only render in actual tunnels
             // tunnelR > 40 means we're deep inside a big cavern, no visible floor/ceil
-            if (tunnelR > 40) continue;
+            if (tunnelR > terrainStyle.cavernCutoff) continue;
             // Tunnel opening scales directly with width — no cap
             // Narrow tunnel (tunnelR=10): small opening, visible floor/ceil
             // Wide area (tunnelR=35): large opening, barely visible
@@ -399,7 +903,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
             const sampX = px + rdx * samp.dist;
             const sampY = py + rdy * samp.dist;
             const heightVar = 0.8 + 0.4 * hash(Math.floor(sampX * 0.08) * 31 + Math.floor(sampY * 0.08) * 53);
-            const openH = PROJ_K * openFrac * (1.3 - tightness * 0.7) * heightVar / perpD;
+            const openH = projK * openFrac * terrainStyle.openingScale * (1.3 - tightness * 0.7) * heightVar / perpD;
             const newCeil = Math.floor(horizon - openH * 0.5);
             const newFloor = Math.ceil(horizon + openH * 0.5);
             const fadeBright = Math.max(0.06, 0.6 - samp.dist / VIEW_DIST * 0.5);
@@ -414,7 +918,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
             }
             // Floor surface (periscope: faint seafloor; deep/abyss: solid rock floor)
             if (hasFloor && newFloor < floorLine) {
-              const floorMult = depth === "periscope" ? 0.5 : 1.0;
+              const floorMult = depthStyle.floorGain;
               for (let row = Math.max(0, newFloor + 1); row <= floorLine; row++) {
                 const tex = 0.6 + 0.35 * hash(col * 11 + row * 19 + Math.floor(samp.dist * 0.3));
                 buf[row * INT_W + col] = Math.max(buf[row * INT_W + col], fadeBright * tex * floorMult);
@@ -458,7 +962,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
           const botProfile = botCoarse + botMed + botFine;
 
           // Proximity factor: walls closer to player appear taller
-          const proxH = PROJ_K / Math.max(4, perpDist);
+          const proxH = projK / Math.max(4, perpDist);
           // Narrowness: near wall boundaries the tunnel is closing in
           const narrowFactor = 1.0 + tightness * (1.0 - Math.min(1, Math.max(0, -prevSD) / 20));
 
@@ -481,7 +985,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
             wallBot = Math.min(floorLine, Math.ceil(horizon + floorRise));
           }
 
-          const bright = Math.max(0.15, 1.0 - hitDist / VIEW_DIST * 0.75);
+          const bright = Math.max(0.15, 1.0 - hitDist / VIEW_DIST * 0.75) * terrainStyle.wallBrightness;
 
           // Rocky wall texture with geological banding + crevice detail
           const bandFreq = hash(coarseSeed + 700) * 12 + 5;
@@ -495,7 +999,10 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
             const topDark = Math.max(0, (0.15 - wf) / 0.15) * 0.2;
             const botDark = Math.max(0, (wf - 0.88) / 0.12) * 0.1;
             const edgeDark = 1.0 - topDark - botDark;
-            buf[row * INT_W + col] = Math.max(buf[row * INT_W + col], bright * (rockLayer + rockGrain + crevice) * edgeDark);
+            buf[row * INT_W + col] = Math.max(
+              buf[row * INT_W + col],
+              bright * (rockLayer + rockGrain + crevice) * edgeDark * terrainStyle.wallContrast,
+            );
           }
 
           // Subtle ambient scatter near wall base (not a gradient floor/ceiling)
@@ -520,7 +1027,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
         } else {
           // No wall hit — dark void with minimal ambient
           // No fake floor/ceiling gradients — just uniform low-level noise
-          const ambient = { surface: 0.015, periscope: 0.01, deep: 0.005, abyss: 0.003 }[depth];
+          const ambient = depthStyle.ambient;
           for (let row = ceilLine; row <= floorLine; row++) {
             buf[row * INT_W + col] = Math.max(buf[row * INT_W + col], ambient);
           }
@@ -539,13 +1046,13 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
       type RingSlice = { top: RingPoint[]; bottom: RingPoint[]; left: RingPoint; right: RingPoint; center: RingPoint };
 
       const slices: Slice[] = [];
-      const sliceCount = depth === "abyss" ? 24 : depth === "deep" ? 28 : 26;
-      const ringSegments = 13;
+      const sliceCount = depthStyle.sliceCount;
+      const ringSegments = terrainStyle.ringSegments;
 
       for (let step = 0; step < sliceCount; step++) {
         const t = step / Math.max(1, sliceCount - 1);
         const z = SCAN_NEAR + Math.pow(t, 1.28) * (VIEW_DIST - SCAN_NEAR);
-        const sampleSpan = Math.max(12, Math.tan(FOV_RAD * 0.5) * z * 1.3);
+        const sampleSpan = Math.max(12, Math.tan(FOV_RAD * 0.5) * z * depthStyle.sampleSpanScale);
         const inside: boolean[] = [];
         const laterals: number[] = [];
 
@@ -618,8 +1125,8 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
       for (let i = rings.length - 1; i >= 0; i--) {
         const ring = rings[i];
         const distFade = 1 - Math.min(1, ring.center.z / VIEW_DIST);
-        const archBright = 0.14 + distFade * 0.16;
-        const fillBright = 0.03 + distFade * 0.05;
+        const archBright = terrainStyle.shellArch + distFade * 0.16;
+        const fillBright = terrainStyle.shellFill + distFade * 0.05;
 
         for (let j = 1; j < ring.top.length; j++) {
           bufDepthLine(buf, zbuf, INT_W, INT_H, ring.top[j - 1].sx, ring.top[j - 1].sy, ring.top[j - 1].z, ring.top[j].sx, ring.top[j].sy, ring.top[j].z, archBright);
@@ -635,7 +1142,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
           const farRing = rings[i + 1];
           const ribCount = Math.min(nearRing.top.length, farRing.top.length);
           for (let j = 0; j < ribCount; j++) {
-            const ribBright = 0.05 + distFade * 0.08 - Math.abs(j / Math.max(1, ribCount - 1) - 0.5) * 0.03;
+            const ribBright = terrainStyle.shellRib + distFade * 0.08 - Math.abs(j / Math.max(1, ribCount - 1) - 0.5) * 0.03;
             bufDepthLine(buf, zbuf, INT_W, INT_H, nearRing.top[j].sx, nearRing.top[j].sy, nearRing.top[j].z, farRing.top[j].sx, farRing.top[j].sy, farRing.top[j].z, ribBright);
             bufDepthLine(buf, zbuf, INT_W, INT_H, nearRing.bottom[j].sx, nearRing.bottom[j].sy, nearRing.bottom[j].z, farRing.bottom[j].sx, farRing.bottom[j].sy, farRing.bottom[j].z, ribBright * 0.9);
           }
@@ -651,7 +1158,19 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
               const farY = farTop.sy * (1 - tv) + farBottom.sy * tv;
               const nearX = wallKey === "left" ? nearRing.left.sx : nearRing.right.sx;
               const farX = wallKey === "left" ? farRing.left.sx : farRing.right.sx;
-              bufDepthLine(buf, zbuf, INT_W, INT_H, nearX, nearY, nearRing.center.z, farX, farY, farRing.center.z, 0.04 + distFade * 0.05);
+              bufDepthLine(
+                buf,
+                zbuf,
+                INT_W,
+                INT_H,
+                nearX,
+                nearY,
+                nearRing.center.z,
+                farX,
+                farY,
+                farRing.center.z,
+                terrainStyle.shellRib * 0.8 + distFade * 0.05,
+              );
             }
           }
         }
@@ -666,7 +1185,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
             ring.center.sx + dx,
             ring.center.sy + Math.sin(dx * 0.3 + tick * 0.1) * 1.2,
             ring.center.z + 0.1,
-            0.018 + distFade * 0.028,
+            terrainStyle.shellHaze + distFade * 0.028,
           );
         }
       }
@@ -676,14 +1195,20 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
         if (!c.alive) continue;
         const sn = getContactSnapshot(state, c);
         const monClose = c.type === "monster" && sn.distance < 30;
-        const surfVis = (c.type === "boat" || c.type === "destroyer") && (c.revealedTicks > 0 || c.seenByPeriscope);
+        const surfVis = (c.type === "boat" || c.type === "destroyer" || c.type === "frigate" || c.type === "hunter-killer") &&
+          (c.revealedTicks > 0 || c.seenByPeriscope);
         const echoVis = c.type === "echo-hunter" && c.revealedTicks > 0;
         const wormVis = c.type === "depth-worm";
         const choirVis = c.type === "the-choir" && sn.distance < 60;
         const mimicVis = c.type === "mimic" && (c.revealedTicks > 0 || sn.visible);
         const decoyVis = c.type === "decoy" && c.alive;
+        const levVis = c.type === "leviathan";
+        const barnVis = c.type === "barnacle-swarm" && sn.distance < 30;
+        const ambushVis = c.type === "ambush-sub" && (c.ambushRevealed || c.revealedTicks > 0);
+        const nmVis = c.type === "noisemaker-sub" && (c.revealedTicks > 0 || sn.visible);
 
-        if (!sn.visible && !monClose && !surfVis && !echoVis && !wormVis && !choirVis && !mimicVis && !decoyVis) continue;
+        if (!sn.visible && !monClose && !surfVis && !echoVis && !wormVis && !choirVis && !mimicVis && !decoyVis &&
+            !levVis && !barnVis && !ambushVis && !nmVis) continue;
         if (sn.distance > VIEW_DIST) continue;
 
         const bearingRad = (sn.relativeBearing * Math.PI) / 180;
@@ -693,8 +1218,14 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
         const proj = projectPoint3D(lateralDist, 0, forwardDist);
         if (!proj) continue;
 
-        const sc = Math.max(0.28, Math.min(3.1, proj.scale * 0.18));
-        const br = Math.max(0.24, 0.95 - sn.distance / VIEW_DIST * 0.42);
+        const sc = Math.max(
+          styleConfig.contacts.minScale,
+          Math.min(styleConfig.contacts.maxScale, proj.scale * 0.18 * styleConfig.contacts.scaleMul),
+        );
+        const br = Math.max(
+          styleConfig.contacts.brightnessFloor,
+          0.95 - sn.distance / VIEW_DIST * styleConfig.contacts.brightnessFalloff,
+        );
 
         drawContact(buf, c, state, Math.round(proj.x), Math.round(proj.y), sc, br, tick);
         bufDepthLine(
@@ -708,7 +1239,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
           proj.x,
           proj.y,
           forwardDist,
-          br * 0.22,
+          br * styleConfig.contacts.stemBrightness,
         );
       }
 
@@ -717,13 +1248,6 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
       // Periscope: moderate, balanced green
       // Deep: standard sonar green, darker edges
       // Abyss: very dark, heavy noise/grain, pressure distortion
-      const depthVis = {
-        surface:   { bright: 1.3,  noise: 0.02, dropout: 3,  bands: 0, vignette: 0.15, rTint: 35, gTint: 210, bTint: 80 },
-        periscope: { bright: 1.15, noise: 0.03, dropout: 5,  bands: 0, vignette: 0.20, rTint: 28, gTint: 225, bTint: 62 },
-        deep:      { bright: 1.05, noise: 0.04, dropout: 8,  bands: 1, vignette: 0.25, rTint: 25, gTint: 230, bTint: 55 },
-        abyss:     { bright: 0.85, noise: 0.07, dropout: 15, bands: 2, vignette: 0.35, rTint: 18, gTint: 200, bTint: 40 },
-      }[state.player.depth];
-
       const img = octx.createImageData(INT_W, INT_H);
       const d = img.data;
       const ns = tick * 3571 + 1;
@@ -731,16 +1255,16 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
       for (let y = 0; y < INT_H; y++) {
         for (let x = 0; x < INT_W; x++) {
           const idx = y * INT_W + x;
-          let b = buf[idx] * depthVis.bright;
-          b += BAYER[y & 3][x & 3] * 0.05;
-          b += (hash(x + y * INT_W + ns) - 0.5) * depthVis.noise;
+          let b = buf[idx] * imageStyle.bright;
+          b += BAYER[y & 3][x & 3] * terrainStyle.dither;
+          b += (hash(x + y * INT_W + ns) - 0.5) * imageStyle.noise;
           b = Math.max(0, Math.min(1, b));
-          b = Math.round(b * 7) / 7;
+          b = Math.round(b * (imageStyle.posterizeSteps - 1)) / Math.max(1, imageStyle.posterizeSteps - 1);
 
           const pi = idx * 4;
-          d[pi] = Math.round(b * depthVis.rTint);
-          d[pi + 1] = Math.round(b * depthVis.gTint);
-          d[pi + 2] = Math.round(b * depthVis.bTint);
+          d[pi] = Math.round(b * imageStyle.tint[0]);
+          d[pi + 1] = Math.round(b * imageStyle.tint[1]);
+          d[pi + 2] = Math.round(b * imageStyle.tint[2]);
           d[pi + 3] = 255;
         }
       }
@@ -750,7 +1274,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
         for (let x = 0; x < INT_W; x++) {
           const fx = (x / INT_W - 0.5) * 2;
           const fy = (y / INT_H - 0.5) * 2;
-          const v = Math.max(0, 1 - (fx * fx + fy * fy) * depthVis.vignette);
+          const v = Math.max(0, 1 - (fx * fx + fy * fy) * imageStyle.vignette);
           const pi = (y * INT_W + x) * 4;
           d[pi] = Math.round(d[pi] * v);
           d[pi + 1] = Math.round(d[pi + 1] * v);
@@ -760,8 +1284,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
 
       // Scanline shifts — more at depth
       const ds = tick * 1373;
-      const scanShifts = state.player.depth === "abyss" ? 4 : state.player.depth === "deep" ? 2 : 1;
-      for (let i = 0; i < scanShifts; i++) {
+      for (let i = 0; i < imageStyle.scanShifts; i++) {
         const row = Math.floor(hash(ds + i) * INT_H);
         const shift = Math.floor(hash(ds + i + 100) * 6) - 3;
         if (shift === 0 || row < 0 || row >= INT_H) continue;
@@ -782,7 +1305,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
       }
 
       // Pixel dropout — more at depth (pressure interference)
-      for (let i = 0; i < depthVis.dropout; i++) {
+      for (let i = 0; i < imageStyle.dropout; i++) {
         const dx = Math.floor(hash(ds + i * 7) * INT_W);
         const dy = Math.floor(hash(ds + i * 7 + 500) * INT_H);
         const pi = (dy * INT_W + dx) * 4;
@@ -790,16 +1313,16 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
       }
 
       // Static bands — more frequent and wider at depth
-      for (let i = 0; i < depthVis.bands; i++) {
+      for (let i = 0; i < imageStyle.bands; i++) {
         const by = Math.floor(hash(ds + i + 900) * INT_H);
-        const bh = 1 + Math.floor(hash(ds + i + 950) * (state.player.depth === "abyss" ? 2 : 1));
+        const bh = 1 + Math.floor(hash(ds + i + 950) * imageStyle.bandHeight);
         for (let r = by; r < Math.min(INT_H, by + bh); r++) {
           for (let x = 0; x < INT_W; x++) {
             const pi = (r * INT_W + x) * 4;
             const sv = hash(x + r * INT_W + ds) * 0.15;
-            d[pi] = Math.round(sv * depthVis.rTint * 0.8);
-            d[pi + 1] = Math.round(sv * depthVis.gTint * 0.87);
-            d[pi + 2] = Math.round(sv * depthVis.bTint * 0.82);
+            d[pi] = Math.round(sv * imageStyle.tint[0] * 0.8);
+            d[pi + 1] = Math.round(sv * imageStyle.tint[1] * 0.87);
+            d[pi + 2] = Math.round(sv * imageStyle.tint[2] * 0.82);
           }
         }
       }
@@ -909,6 +1432,67 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
           }
           break;
         }
+        case "frigate":
+          bufSil(buf, INT_W, INT_H, F_FRIGATE, cx, cy, scale, bright * 0.75, bright);
+          // Towed array — line trailing behind
+          bufLine(buf, INT_W, INT_H, cx, cy + 10 * scale, cx, cy + 24 * scale, bright * 0.4);
+          break;
+        case "hunter-killer":
+          bufSil(buf, INT_W, INT_H, F_HK, cx, cy, scale, bright * 0.75, bright);
+          bufSil(buf, INT_W, INT_H, F_HK_HELO, cx, cy, scale, bright * 0.9, bright);
+          break;
+        case "ambush-sub":
+          if (c.ambushRevealed || c.revealedTicks > 0) {
+            bufSil(buf, INT_W, INT_H, F_AMBUSH, cx, cy, scale, bright * 0.8, bright);
+          }
+          break;
+        case "noisemaker-sub":
+          bufSil(buf, INT_W, INT_H, F_NMSUB, cx, cy, scale, bright * 0.75, bright);
+          // Countermeasure pods — dots trailing behind
+          for (let i = 0; i < c.noiseDecoyCount; i++) {
+            const px = cx + (i - 1) * 5 * scale;
+            const py = cy + 12 * scale;
+            if (px >= 0 && px < INT_W && py >= 0 && py < INT_H) {
+              buf[Math.round(py) * INT_W + Math.round(px)] = Math.min(1, bright * 0.5);
+            }
+          }
+          break;
+        case "barnacle-swarm": {
+          bufSil(buf, INT_W, INT_H, F_BARNACLE, cx, cy, scale * 0.8, bright * 0.6, bright);
+          // Organic creeping detail — random bright points
+          const bSeed = c.id.charCodeAt(0) * 17 + tick;
+          for (let i = 0; i < 20; i++) {
+            const a = hash(bSeed + i * 7) * Math.PI * 2;
+            const r = hash(bSeed + i * 7 + 100) * 12 * scale;
+            const px = Math.round(cx + Math.cos(a) * r);
+            const py = Math.round(cy + Math.sin(a) * r);
+            if (px >= 0 && px < INT_W && py >= 0 && py < INT_H) {
+              buf[py * INT_W + px] = Math.min(1, buf[py * INT_W + px] + bright * 0.35);
+            }
+          }
+          break;
+        }
+        case "leviathan": {
+          // Enormous — fills most of viewport
+          bufSil(buf, INT_W, INT_H, F_LEVIATHAN, cx, cy, scale * 1.5, bright * 0.7, bright);
+          // Eyes — bright glowing points
+          bufSil(buf, INT_W, INT_H, F_LEVIATHAN_EYE_L, cx, cy, scale * 1.5, bright * 0.95, bright);
+          bufSil(buf, INT_W, INT_H, F_LEVIATHAN_EYE_R, cx, cy, scale * 1.5, bright * 0.95, bright);
+          // Overwhelming glow — radiating from center
+          for (let y = Math.max(0, Math.floor(cy - 40 * scale)); y < Math.min(INT_H, Math.ceil(cy + 30 * scale)); y++) {
+            for (let x = Math.max(0, Math.floor(cx - 54 * scale)); x < Math.min(INT_W, Math.ceil(cx + 54 * scale)); x++) {
+              const dx = (x - cx) / (54 * scale);
+              const dy = (y - cy) / (40 * scale);
+              const d2 = dx * dx + dy * dy;
+              if (d2 < 1) {
+                const glow = (1 - d2) * bright * 0.2;
+                const idx = y * INT_W + x;
+                buf[idx] = Math.min(1, buf[idx] + glow);
+              }
+            }
+          }
+          break;
+        }
       }
     }
 
@@ -966,24 +1550,27 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
       const now = performance.now();
 
       // New snapshot?
-      if (!snapImgRef.current || now - snapTimeRef.current >= SNAP_MS) {
+      if (!snapImgRef.current || now - snapTimeRef.current >= styleConfig.snapshotMs) {
         capture();
         snapTimeRef.current = now;
         flashRef.current = 1.0; // Full white exposure on new capture
       }
 
       if (snapImgRef.current) {
+        const depthStyle = styleConfig.depth[state.player.depth];
+        const imageStyle = resolveImageStyle(styleConfig, depthStyle, corruption);
         // Draw snapshot to offscreen
         octx.putImageData(snapImgRef.current, 0, 0);
 
         // Inter-frame noise (increases as snapshot ages — kept subtle)
         const age = now - snapTimeRef.current;
-        const decay = Math.min(1, age / SNAP_MS);
-        const noiseCount = Math.floor(decay * 25);
+        const decay = Math.min(1, age / styleConfig.snapshotMs);
+        const noiseCount = Math.floor(decay * imageStyle.interFrameBrightNoise);
+        const darkNoiseCount = Math.floor(decay * imageStyle.interFrameDarkNoise);
         const fn = (now * 17) >>> 0;
 
         // Bright noise specks
-        octx.fillStyle = "rgba(0, 255, 60, 0.06)";
+        octx.fillStyle = `rgba(${imageStyle.tint[0]}, ${imageStyle.tint[1]}, ${imageStyle.tint[2]}, 0.08)`;
         for (let i = 0; i < noiseCount; i++) {
           const nx = Math.floor(hash(fn + i) * INT_W);
           const ny = Math.floor(hash(fn + i + 10000) * INT_H);
@@ -991,29 +1578,28 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
         }
         // Dark noise specks
         octx.fillStyle = "rgba(0, 0, 0, 0.12)";
-        for (let i = 0; i < Math.floor(noiseCount / 2); i++) {
+        for (let i = 0; i < darkNoiseCount; i++) {
           const nx = Math.floor(hash(fn + i + 20000) * INT_W);
           const ny = Math.floor(hash(fn + i + 30000) * INT_H);
           octx.fillRect(nx, ny, 1, 1);
         }
 
         // Scale to display canvas
-        ctx.fillStyle = "#020806";
+        ctx.fillStyle = imageStyle.background;
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(off, 0, 0, width, height);
 
         // Exposure effect — starts white-hot, dims over ~700ms to reveal image
         // Simulates sonar pulse illumination then chemical/phosphor development
         if (flashRef.current > 0) {
-          const EXPOSURE_MS = 700;
-          const exposureT = Math.min(1, age / EXPOSURE_MS);
+          const exposureT = Math.min(1, age / imageStyle.exposureMs);
           // Ease-out curve: fast initial reveal, slow final settle
           const exposureCurve = 1 - (1 - exposureT) * (1 - exposureT);
           const whiteAlpha = (1 - exposureCurve) * 0.92;
 
           if (whiteAlpha > 0.01) {
             // White overexposure layer
-            ctx.fillStyle = `rgba(220, 255, 240, ${whiteAlpha.toFixed(3)})`;
+            ctx.fillStyle = `rgba(${imageStyle.exposureColor}, ${whiteAlpha.toFixed(3)})`;
             ctx.fillRect(0, 0, width, height);
           }
 
@@ -1023,7 +1609,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
         // Center crosshair
         const cx2 = Math.round(width / 2);
         const cy2 = Math.round(height / 2);
-        ctx.strokeStyle = "rgba(0, 255, 60, 0.3)";
+        ctx.strokeStyle = imageStyle.crosshairColor;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(cx2 - 12, cy2); ctx.lineTo(cx2 - 4, cy2);
@@ -1035,23 +1621,30 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
         // FOV bearing scale at bottom
         ctx.font = "bold 9px monospace";
         ctx.textAlign = "center";
-        ctx.fillStyle = "rgba(0, 255, 60, 0.25)";
+        ctx.fillStyle = imageStyle.hudColor;
         const hdg = Math.round(state.player.heading);
         ctx.fillText(`${String((hdg - 45 + 360) % 360).padStart(3, "0")}°`, Math.round(width * 0.08), height - 6);
         ctx.fillText(`${String(hdg).padStart(3, "0")}°`, cx2, height - 6);
         ctx.fillText(`${String((hdg + 45) % 360).padStart(3, "0")}°`, Math.round(width * 0.92), height - 6);
 
+        ctx.textAlign = "left";
+        ctx.fillStyle = imageStyle.labelColor;
+        ctx.fillText(styleConfig.shortLabel, 6, 11);
+        ctx.fillStyle = imageStyle.hudColor;
+        ctx.fillText(styleConfig.tagline.toUpperCase(), 6, height - 14);
+
         // Snapshot countdown indicator
-        const countDown = Math.max(0, 1 - (now - snapTimeRef.current) / SNAP_MS);
+        const countDown = Math.max(0, 1 - (now - snapTimeRef.current) / styleConfig.snapshotMs);
         if (countDown < 0.15) {
           // Brief "PING" text before capture
-          ctx.fillStyle = `rgba(120, 255, 180, ${(0.5 - countDown * 3).toFixed(2)})`;
+          ctx.textAlign = "center";
+          ctx.fillStyle = imageStyle.labelColor;
           ctx.font = "bold 11px monospace";
           ctx.fillText("IMAGING", cx2, 14);
         }
 
         // Scanlines
-        ctx.fillStyle = "rgba(0, 0, 0, 0.09)";
+        ctx.fillStyle = `rgba(0, 0, 0, ${imageStyle.scanlineAlpha})`;
         for (let y = 0; y < height; y += 3) {
           ctx.fillRect(0, y, width, 1);
         }
@@ -1059,7 +1652,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
         // Low-battery extra noise
         if (state.player.battery < 30) {
           const bc = state.player.battery < 15 ? 25 : 10;
-          ctx.fillStyle = "rgba(0, 255, 60, 0.06)";
+          ctx.fillStyle = `rgba(${imageStyle.tint[0]}, ${imageStyle.tint[1]}, ${imageStyle.tint[2]}, 0.08)`;
           const bs = state.tick * 97;
           for (let i = 0; i < bc; i++) {
             ctx.fillRect(
@@ -1081,7 +1674,7 @@ export function SonarCameraCanvas({ state, width, height, corruption }: Props) {
 
     rafRef.current = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [width, height, state, corruption]);
+  }, [width, height, state, corruption, preset]);
 
   return (
     <canvas
