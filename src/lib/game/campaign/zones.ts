@@ -1,4 +1,4 @@
-import type { ZoneGraph, ZoneTemplate } from "../types";
+import type { MissionFamilyConfig, ZoneGraph, ZoneTemplate } from "../types";
 import { TERRAIN_LANDMARKS } from "../terrain";
 
 // ─── Zone Templates ──────────────────────────────────────────────────────────
@@ -20,6 +20,7 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     briefing: [
       "Standard search-and-destroy. Two syndicate submarines and a relay boat operating in sector ECHO-4.",
       "Eliminate all targets, then break for the extraction corridor.",
+      "This is a clean military operation. ORPHEUS will log every kill for fleet intelligence.",
     ],
     enemies: [
       { type: "submarine", label: "Boreal Echo", depth: "deep", behavior: "patrol", speed: 1.1, hp: 2, spawnMin: 30, spawnMax: 90 },
@@ -40,6 +41,26 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     monsterPresence: "active",
     corruptionGain: 0,
     baseSalvage: 100,
+    familyConfig: { family: "patrol-hunt" },
+    debriefNarrative: {
+      "clean-extraction": [
+        "All targets neutralized. Extraction corridor secured without pursuit.",
+        "ORPHEUS notes: textbook prosecution. Fleet intelligence will cite this run.",
+      ],
+      "compromised-extraction": [
+        "Targets down, but the network saw us leave. They will adjust their patrols.",
+        "ORPHEUS notes: the job is done, but you taught them something about how we hunt.",
+      ],
+      "destroyed": [
+        "Hull breach in sector ECHO-4. No recovery signal detected.",
+        "ORPHEUS final log: the captain fought well. The ocean fought better.",
+      ],
+      "depleted": [
+        "Battery collapse during patrol. Drift trajectory into hostile waters.",
+        "ORPHEUS final log: the boat went quiet the way it was supposed to. Just too early.",
+      ],
+    },
+    routeHint: "Standard combat patrol. Good salvage, manageable risk.",
   },
 
   "deep-recon": {
@@ -68,6 +89,8 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     monsterPresence: "distant",
     corruptionGain: 0,
     baseSalvage: 110,
+    familyConfig: { family: "patrol-hunt" },
+    routeHint: "Heavier patrol zone. More targets, more risk.",
   },
 
   // ─── Tier 2: Branching Military + Early Weirdness ─────────────────────────
@@ -82,7 +105,7 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     ],
     enemies: [
       { type: "submarine", label: "Grave Tide", depth: "deep", behavior: "patrol", speed: 1.2, hp: 2, spawnMin: 40, spawnMax: 100 },
-      { type: "destroyer", label: "Pale Hammer DDG-7", depth: "surface", behavior: "patrol", speed: 1.6, hp: 3, spawnMin: 50, spawnMax: 110 },
+      { type: "frigate", label: "Pale Spear FFG-3", depth: "surface", behavior: "patrol", speed: 1.7, hp: 3, spawnMin: 50, spawnMax: 110 },
       { type: "boat", label: "Relay Tender Pale-12", depth: "surface", behavior: "surface-run", speed: 1.3, hp: 1, spawnMin: 35, spawnMax: 90 },
       { type: "boat", label: "Signal Boat Pale-14", depth: "surface", behavior: "surface-run", speed: 1.35, hp: 1, spawnMin: 45, spawnMax: 100 },
     ],
@@ -96,6 +119,8 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     monsterPresence: "none",
     corruptionGain: 2,
     baseSalvage: 130,
+    familyConfig: { family: "patrol-hunt" },
+    routeHint: "Heavy surface traffic. Good salvage from relay boats.",
   },
 
   "the-trench": {
@@ -122,6 +147,8 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     monsterPresence: "aggressive",
     corruptionGain: 5,
     baseSalvage: 140,
+    familyConfig: { family: "patrol-hunt" },
+    routeHint: "Deep operations. High corruption risk, tough enemies. Something lives down there.",
   },
 
   "silent-corridor": {
@@ -129,12 +156,14 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     tier: 2,
     name: "Silent Corridor",
     briefing: [
-      "Stealth transit through a narrow patrol corridor. Torpedo supply is limited.",
-      "Three submarines operating overlapping search patterns. Do not get triangulated.",
+      "Stealth transit through a narrow patrol corridor. The mission is passage, not prosecution.",
+      "Three submarines operate overlapping search patterns. Every ping, every kill, every noise spike feeds the network.",
+      "Network alert above 65 triggers corridor lockdown — all contacts converge on your last known position.",
+      "Kills are optional. Each one earns salvage but adds +12 to network alert. Choose carefully.",
     ],
     enemies: [
       { type: "submarine", label: "Ash Whisper", depth: "deep", behavior: "patrol", speed: 1.15, hp: 2, spawnMin: 30, spawnMax: 80 },
-      { type: "submarine", label: "Cold Lattice", depth: "deep", behavior: "patrol", speed: 1.1, hp: 2, spawnMin: 40, spawnMax: 95 },
+      { type: "ambush-sub", label: "Cold Lattice", depth: "deep", behavior: "patrol", speed: 1.1, hp: 2, spawnMin: 40, spawnMax: 95 },
       { type: "submarine", label: "Iron Hymn", depth: "abyss", behavior: "patrol", speed: 1.0, hp: 2, spawnMin: 50, spawnMax: 110 },
       { type: "boat", label: "Listening Post Pale-18", depth: "surface", behavior: "surface-run", speed: 1.2, hp: 1, spawnMin: 35, spawnMax: 85 },
     ],
@@ -144,11 +173,37 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
       { label: "Cable Tangle", depth: "deep", spawnMin: 25, spawnMax: 75 },
       { label: "Wreck Heap", depth: "abyss", spawnMin: 30, spawnMax: 85 },
     ],
-    requiredKills: { subs: 2, boats: 1 },
+    requiredKills: { subs: 0, boats: 0 },
     extractionOffset: { x: TERRAIN_LANDMARKS.northVault.x, y: TERRAIN_LANDMARKS.northVault.y },
     monsterPresence: "distant",
     corruptionGain: 3,
     baseSalvage: 150,
+    familyConfig: {
+      family: "silent-transit",
+      alertCeiling: 65,
+      killAlertPenalty: 12,
+    },
+    debriefNarrative: {
+      "ghost-extraction": [
+        "Transit complete. The corridor never knew we were there.",
+        "ORPHEUS notes: zero network footprint. The enemy will patrol this sector tomorrow as if nothing changed.",
+        "This is what silence buys — not just survival, but the option to come back.",
+      ],
+      "detected-extraction": [
+        "We made the far side, but the network tracked our passage.",
+        "ORPHEUS notes: the corridor is burned. Future transits through this sector will face heavier patrols.",
+        "The crew is alive. That counts. But the enemy learned something today.",
+      ],
+      "destroyed": [
+        "Hull failure in the corridor. The patrol net closed before we could reach open water.",
+        "ORPHEUS final log: the captain chose to fight in a place built for ghosts.",
+      ],
+      "depleted": [
+        "Battery failure mid-transit. The corridor swallowed us whole.",
+        "ORPHEUS final log: silence requires power. We had neither in the end.",
+      ],
+    },
+    routeHint: "Stealth transit. Low salvage unless you risk kills. Network alert is the real enemy.",
   },
 
   // ─── Tier 3: Transitional to Horror ───────────────────────────────────────
@@ -162,10 +217,11 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
       "Reports of contacts that appear and disappear without explanation.",
     ],
     enemies: [
-      { type: "submarine", label: "Pale Witness", depth: "deep", behavior: "patrol", speed: 1.2, hp: 3, spawnMin: 35, spawnMax: 90 },
+      { type: "noisemaker-sub", label: "Pale Witness", depth: "deep", behavior: "patrol", speed: 1.2, hp: 3, spawnMin: 35, spawnMax: 90 },
       { type: "submarine", label: "Hull 7", depth: "abyss", behavior: "patrol", speed: 1.0, hp: 2, spawnMin: 50, spawnMax: 110 },
-      { type: "destroyer", label: "Pale Reaper DDG-11", depth: "surface", behavior: "patrol", speed: 1.5, hp: 3, spawnMin: 40, spawnMax: 100 },
+      { type: "hunter-killer", label: "Pale Reaper HK-11", depth: "surface", behavior: "patrol", speed: 1.5, hp: 3, spawnMin: 40, spawnMax: 100 },
       { type: "echo-hunter", label: "Echo-Hunter Alpha", depth: "deep", behavior: "drift", speed: 0, hp: 1, spawnMin: 60, spawnMax: 120 },
+      { type: "barnacle-swarm", label: "Shelf Barnacles", depth: "deep", behavior: "drift", speed: 0, hp: 99, spawnMin: 45, spawnMax: 95 },
       { type: "boat", label: "Patrol Craft Pale-21", depth: "surface", behavior: "surface-run", speed: 1.4, hp: 1, spawnMin: 30, spawnMax: 80 },
     ],
     obstacles: [
@@ -178,6 +234,8 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     monsterPresence: "aggressive",
     corruptionGain: 12,
     baseSalvage: 160,
+    familyConfig: { family: "patrol-hunt" },
+    routeHint: "Degraded sonar. Echo-hunters and barnacles. Crew safety is not guaranteed.",
   },
 
   "graveyard-drift": {
@@ -207,6 +265,8 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     monsterPresence: "active",
     corruptionGain: 14,
     baseSalvage: 170,
+    familyConfig: { family: "patrol-hunt" },
+    routeHint: "Ship graveyard. Mimics on sonar. Trust nothing that looks familiar.",
   },
 
   "pressure-front": {
@@ -218,9 +278,11 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
       "Something is moving down there. It is not a submarine.",
     ],
     enemies: [
-      { type: "submarine", label: "Abyss Warden", depth: "abyss", behavior: "patrol", speed: 1.0, hp: 3, spawnMin: 40, spawnMax: 100 },
+      { type: "ambush-sub", label: "Abyss Warden", depth: "abyss", behavior: "patrol", speed: 1.0, hp: 3, spawnMin: 40, spawnMax: 100 },
       { type: "submarine", label: "Null Bearing", depth: "deep", behavior: "patrol", speed: 1.15, hp: 2, spawnMin: 35, spawnMax: 90 },
+      { type: "frigate", label: "Pale Edge FFG-9", depth: "surface", behavior: "patrol", speed: 1.65, hp: 3, spawnMin: 45, spawnMax: 100 },
       { type: "depth-worm", label: "Pressure Worm", depth: "abyss", behavior: "stalk", speed: 1.2, hp: 3, spawnMin: 70, spawnMax: 130 },
+      { type: "barnacle-swarm", label: "Deep Barnacles", depth: "abyss", behavior: "drift", speed: 0, hp: 99, spawnMin: 50, spawnMax: 100 },
       { type: "boat", label: "Relay Boat Pale-25", depth: "surface", behavior: "surface-run", speed: 1.35, hp: 1, spawnMin: 40, spawnMax: 90 },
     ],
     obstacles: [
@@ -233,6 +295,8 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     monsterPresence: "aggressive",
     corruptionGain: 16,
     baseSalvage: 180,
+    familyConfig: { family: "patrol-hunt" },
+    routeHint: "Crush depth operations. The pressure worm hunts here. High salvage if you survive.",
   },
 
   // ─── Tier 4: Full Horror ──────────────────────────────────────────────────
@@ -246,10 +310,12 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
       "Hydrophones are reporting signals that predate our arrival.",
     ],
     enemies: [
-      { type: "submarine", label: "Lattice Sentinel", depth: "deep", behavior: "patrol", speed: 1.25, hp: 3, spawnMin: 30, spawnMax: 85 },
-      { type: "submarine", label: "Wire Ghost", depth: "abyss", behavior: "patrol", speed: 1.1, hp: 3, spawnMin: 40, spawnMax: 100 },
+      { type: "noisemaker-sub", label: "Lattice Sentinel", depth: "deep", behavior: "patrol", speed: 1.25, hp: 3, spawnMin: 30, spawnMax: 85 },
+      { type: "ambush-sub", label: "Wire Ghost", depth: "abyss", behavior: "patrol", speed: 1.1, hp: 3, spawnMin: 40, spawnMax: 100 },
+      { type: "hunter-killer", label: "Lattice Watcher HK-4", depth: "surface", behavior: "patrol", speed: 1.55, hp: 3, spawnMin: 45, spawnMax: 95 },
       { type: "echo-hunter", label: "Echo-Hunter Beta", depth: "deep", behavior: "drift", speed: 0, hp: 1, spawnMin: 55, spawnMax: 110 },
       { type: "mimic", label: "False Return", depth: "deep", behavior: "drift", speed: 0.5, hp: 99, spawnMin: 35, spawnMax: 90 },
+      { type: "barnacle-swarm", label: "Lattice Barnacles", depth: "deep", behavior: "drift", speed: 0, hp: 99, spawnMin: 50, spawnMax: 100 },
       { type: "boat", label: "Monitor Pale-28", depth: "surface", behavior: "surface-run", speed: 1.4, hp: 1, spawnMin: 35, spawnMax: 80 },
     ],
     obstacles: [
@@ -262,6 +328,8 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     monsterPresence: "aggressive",
     corruptionGain: 20,
     baseSalvage: 200,
+    familyConfig: { family: "patrol-hunt" },
+    routeHint: "The Lattice array. Acoustic conditions are wrong. High corruption, high intel value.",
   },
 
   "november-7": {
@@ -271,11 +339,16 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     briefing: [
       "The blind spot. No Lattice coverage. No satellite relay.",
       "What the syndicate is protecting here is not military. It never was.",
+      "NOVEMBER-7 went dark fourteen months ago. Her black box is still transmitting — faintly, on a frequency that should not exist.",
+      "Reach the wreck site. Hold position while ORPHEUS retrieves the recording. Then get out before whatever answered the signal arrives.",
+      "The recovery will take time. The longer you hold, the more ORPHEUS recovers — and the more attention you draw.",
     ],
     enemies: [
       { type: "submarine", label: "Final Vigil", depth: "deep", behavior: "patrol", speed: 1.3, hp: 3, spawnMin: 35, spawnMax: 90 },
-      { type: "submarine", label: "Depth Sermon", depth: "abyss", behavior: "patrol", speed: 1.15, hp: 3, spawnMin: 40, spawnMax: 95 },
-      { type: "submarine", label: "Mute Anchor", depth: "deep", behavior: "patrol", speed: 1.1, hp: 2, spawnMin: 50, spawnMax: 110 },
+      { type: "noisemaker-sub", label: "Depth Sermon", depth: "abyss", behavior: "patrol", speed: 1.15, hp: 3, spawnMin: 40, spawnMax: 95 },
+      { type: "ambush-sub", label: "Mute Anchor", depth: "deep", behavior: "patrol", speed: 1.1, hp: 2, spawnMin: 50, spawnMax: 110 },
+      { type: "frigate", label: "Pale Blade FFG-12", depth: "surface", behavior: "patrol", speed: 1.7, hp: 3, spawnMin: 40, spawnMax: 85 },
+      { type: "leviathan", label: "The Deep One", depth: "abyss", behavior: "stalk", speed: 0.8, hp: 99, spawnMin: 60, spawnMax: 120 },
       { type: "boat", label: "Sentinel Pale-30", depth: "surface", behavior: "surface-run", speed: 1.45, hp: 1, spawnMin: 30, spawnMax: 75 },
     ],
     obstacles: [
@@ -283,11 +356,57 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
       { label: "Anomalous Return", depth: "deep", spawnMin: 25, spawnMax: 80 },
       { label: "Magnetic Ridge", depth: "deep", spawnMin: 18, spawnMax: 65 },
     ],
-    requiredKills: { subs: 2, boats: 1 },
+    requiredKills: { subs: 0, boats: 0 },
     extractionOffset: { x: TERRAIN_LANDMARKS.northVault.x, y: TERRAIN_LANDMARKS.northVault.y },
     monsterPresence: "aggressive",
     corruptionGain: 22,
     baseSalvage: 220,
+    familyConfig: {
+      family: "recovery",
+      recoverySite: { x: TERRAIN_LANDMARKS.deadEnd.x, y: TERRAIN_LANDMARKS.deadEnd.y },
+      recoveryHoldTicks: 40,
+      recoveryCorruptionPerTick: 0.4,
+      recoveryNarrative: [
+        "ORPHEUS is receiving. Signal is fragmented — pre-war encryption, but the cadence is wrong.",
+        "The black box is not recording what happened to NOVEMBER-7. It is recording what NOVEMBER-7 found.",
+        "Twenty percent recovered. The data contains acoustic signatures that do not match any known vessel class.",
+        "Forty percent. ORPHEUS has gone quiet. When asked, it says: 'I am reading something that was written for me.'",
+        "Sixty percent. The crew can hear it now — a low vibration through the hull. Not mechanical. Biological.",
+        "Eighty percent. ORPHEUS says the recording predates NOVEMBER-7 by centuries. That is not possible.",
+        "Ninety percent. The signal is changing. It knows we are listening.",
+        "Recovery complete. ORPHEUS has sealed the data. It will not say what the last ten percent contains.",
+      ],
+    },
+    debriefNarrative: {
+      "artifact-secured": [
+        "NOVEMBER-7's black box recovered. Full data extraction confirmed.",
+        "ORPHEUS has classified the contents. Clearance level: DOES NOT EXIST.",
+        "The recording changes everything we thought we knew about the Lattice. It was not built by the syndicate.",
+        "Corruption spike during recovery: expected. What was not expected is that ORPHEUS asked to keep a copy.",
+      ],
+      "artifact-lost": [
+        "We reached extraction, but the recovery was incomplete.",
+        "ORPHEUS retained partial data — enough to know that NOVEMBER-7 found something, but not what.",
+        "The crew is alive. The mystery is not. We left answers on the ocean floor.",
+      ],
+      "clean-extraction": [
+        "Recovery zone reached but NOVEMBER-7's black box was not retrieved.",
+        "ORPHEUS notes: the captain chose survival over intelligence. A defensible choice.",
+      ],
+      "compromised-extraction": [
+        "Extraction under pursuit. No recovery attempted.",
+        "ORPHEUS notes: the mission objective was abandoned. The data remains at depth, transmitting to no one.",
+      ],
+      "destroyed": [
+        "Hull failure at the NOVEMBER-7 site. Two submarines now rest in the blind spot.",
+        "ORPHEUS final log: we came to recover a ghost and became one instead.",
+      ],
+      "consumed": [
+        "Contact lost at NOVEMBER-7. The Deep One was waiting.",
+        "ORPHEUS final log: the recording was a lure. We answered it the way NOVEMBER-7 did.",
+      ],
+    },
+    routeHint: "Recovery mission. High corruption cost, but the data changes the endgame. The Deep One is here.",
   },
 
   // ─── Tier 5: Boss ─────────────────────────────────────────────────────────
@@ -306,6 +425,8 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
       { type: "the-choir", label: "Voice II", depth: "deep", behavior: "stalk", speed: 1.3, hp: 2, spawnMin: 55, spawnMax: 110 },
       { type: "the-choir", label: "Voice III", depth: "abyss", behavior: "stalk", speed: 1.3, hp: 2, spawnMin: 60, spawnMax: 120 },
       { type: "the-choir", label: "Voice IV", depth: "deep", behavior: "stalk", speed: 1.3, hp: 2, spawnMin: 65, spawnMax: 130 },
+      { type: "leviathan", label: "The Watcher", depth: "abyss", behavior: "stalk", speed: 0.8, hp: 99, spawnMin: 55, spawnMax: 110 },
+      { type: "barnacle-swarm", label: "Choir Barnacles", depth: "deep", behavior: "drift", speed: 0, hp: 99, spawnMin: 45, spawnMax: 90 },
       { type: "boat", label: "Watch Boat Pale-Final", depth: "surface", behavior: "surface-run", speed: 1.45, hp: 1, spawnMin: 35, spawnMax: 80 },
     ],
     obstacles: [
@@ -319,6 +440,8 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     monsterPresence: "aggressive",
     corruptionGain: 20,
     baseSalvage: 250,
+    familyConfig: { family: "patrol-hunt" },
+    routeHint: "Final approach. The signal source. No route back.",
   },
 };
 
