@@ -10,7 +10,7 @@
 //   - Chambers r=100-140: cross in 30-42s, walls mostly off-radar
 //   - Tunnels half-width 14-20: both walls visible on radar
 
-import type { DepthBand } from "./types";
+import type { DepthBand, ThermalVent, CollapseWall } from "./types";
 
 export interface Circle {
   type: "circle";
@@ -442,3 +442,90 @@ export function findPassablePoint(
   }
   return null;
 }
+
+// ─── Thermal Vents ──────────────────────────────────────────────────────────
+// Placed at cave junctions where geothermal activity masks sonar.
+// Player inside a vent's radius has noise masked but reduced ping range.
+
+export const THERMAL_VENT_LOCATIONS: { x: number; y: number; depth: DepthBand; radius: number }[] = [
+  { x: -300, y: 40, depth: "deep", radius: 30 },      // West Cavern — volcanic fissure
+  { x: -40, y: 330, depth: "deep", radius: 28 },       // South Hall — hydrothermal field
+  { x: -345, y: 250, depth: "abyss", radius: 25 },     // SW Grotto — deep vent cluster
+  { x: 390, y: -290, depth: "abyss", radius: 22 },     // SE Abyss — pressure seep
+  { x: 30, y: -310, depth: "periscope", radius: 26 },  // North Vault — shallow thermal
+];
+
+export function createThermalVents(): ThermalVent[] {
+  return THERMAL_VENT_LOCATIONS.map((loc, i) => ({
+    id: `vent-${i}`,
+    x: loc.x,
+    y: loc.y,
+    radius: loc.radius,
+    noiseLevel: 50,
+    depth: loc.depth,
+  }));
+}
+
+/** Check if a point is inside any thermal vent at the given depth */
+export function isInThermalVent(
+  x: number, y: number, depth: DepthBand, vents: ThermalVent[],
+): ThermalVent | null {
+  for (const v of vents) {
+    if (v.depth !== depth) continue;
+    const dist = Math.hypot(x - v.x, y - v.y);
+    if (dist <= v.radius) return v;
+  }
+  return null;
+}
+
+// ─── Collapse Walls ─────────────────────────────────────────────────────────
+// Weak tunnel sections that can be destroyed by torpedo impact.
+// When collapsed, they create impassable obstacles blocking pursuit.
+
+export const COLLAPSE_WALL_LOCATIONS: { x: number; y: number; depth: DepthBand }[] = [
+  { x: -60, y: -180, depth: "deep" },    // Central↔North tunnel midpoint
+  { x: 180, y: -30, depth: "deep" },      // Central↔East tunnel midpoint
+  { x: -25, y: 185, depth: "deep" },      // Central↔South tunnel midpoint
+  { x: -170, y: 25, depth: "periscope" }, // Central↔West tunnel midpoint
+  { x: -310, y: 145, depth: "abyss" },    // West↔SW Grotto tunnel midpoint
+  { x: -100, y: 380, depth: "deep" },     // South↔Dead End tunnel midpoint
+];
+
+export function createCollapseWalls(): CollapseWall[] {
+  return COLLAPSE_WALL_LOCATIONS.map((loc, i) => ({
+    id: `cwall-${i}`,
+    x: loc.x,
+    y: loc.y,
+    radius: 18,
+    depth: loc.depth,
+    collapsed: false,
+  }));
+}
+
+/** Check if a point is blocked by a collapsed wall */
+export function isBlockedByCollapse(
+  x: number, y: number, depth: DepthBand, walls: CollapseWall[],
+): boolean {
+  for (const w of walls) {
+    if (!w.collapsed) continue;
+    if (w.depth !== depth) continue;
+    if (Math.hypot(x - w.x, y - w.y) < w.radius) return true;
+  }
+  return false;
+}
+
+// ─── Leviathan Patrol Routes ────────────────────────────────────────────────
+// Fixed waypoint loops through cave systems for the leviathan boss.
+
+export const LEVIATHAN_ROUTES: { x: number; y: number }[][] = [
+  // Route A: Central → North → East → South → Central (main loop)
+  [
+    { x: 0, y: 0 }, { x: 30, y: -310 }, { x: 320, y: -70 },
+    { x: -40, y: 330 }, { x: 0, y: 0 },
+  ],
+  // Route B: West → NW → Central → SW → West (western loop)
+  [
+    { x: -300, y: 40 }, { x: -410, y: -130 }, { x: 0, y: 0 },
+    { x: -345, y: 250 }, { x: -300, y: 40 },
+  ],
+];
