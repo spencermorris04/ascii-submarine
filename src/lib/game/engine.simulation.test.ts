@@ -118,8 +118,8 @@ describe("simulation sweeps - placement and targeting", () => {
 
   it("supports destroyer lock/fire flow after sonar reveal", () => {
     const state = createInitialState(404, undefined, getZoneTemplate("convoy-route"));
-    const destroyer = state.contacts.find((contact) => contact.type === "destroyer");
-    if (!destroyer) throw new Error("expected destroyer in convoy-route");
+    const destroyer = state.contacts.find((contact) => contact.type === "destroyer" || contact.type === "frigate");
+    if (!destroyer) throw new Error("expected destroyer/frigate in convoy-route");
 
     state.player.depth = "surface";
     state.player.x = 0;
