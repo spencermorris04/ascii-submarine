@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import styles from "./SubmarineGame.module.css";
 import { useAudioEngine, type EnvironmentIntensity } from "@/lib/game/audio";
@@ -15,7 +15,7 @@ import {
   summarizeTarget,
 } from "@/lib/game/engine";
 import { RadarCanvas } from "./RadarCanvas";
-import { SonarCameraCanvas } from "./SonarCameraCanvas";
+import { SonarCameraCanvas, XRAY_STYLE_OPTIONS, type XRayStylePreset } from "./SonarCameraCanvas";
 import { loadUnlockRecord, saveUnlockRecord, loadEldritchMeta, incrementDeathCount, incrementSessionCount } from "@/lib/game/storage";
 import { getCorruptionTier, corruptTerminalResponse } from "@/lib/game/campaign/corruption";
 import { getZoneTemplate } from "@/lib/game/campaign/zones";
@@ -48,8 +48,19 @@ import {
   hullAttr,
   monsterAttr,
   stressAttr,
+  getCombatBanner,
+  computeEnvironmentIntensity as computeEnvIntensity,
+  deriveInputHint as deriveHint,
+  headingCardinal,
 } from "@/lib/game/submarine-ui";
-import { distanceTo } from "@/lib/game/engine";
+import {
+  buildTerminalExperience,
+  getTerminalSuggestions,
+  type TerminalCommandChip,
+  type TerminalPromptGroup,
+  type TerminalStoryCard,
+  type TerminalSuggestion,
+} from "@/lib/game/terminal-system";
 import { CrewPanel } from "./CrewPanel";
 
 const TICK_MS = 280;
@@ -70,69 +81,8 @@ const MIN_HEIGHT = 540;
 // Composite 0–1 intensity derived from crush depth, proximity, and pursuit.
 // Drives global UI effects (vignette, shake, color shift) and audio modulation.
 
-function computeEnvironmentIntensity(state: GameState) {
-  // ── Crush depth pressure ──────────────────────────────────────────
-  // Abyss = full crush pressure; deep gets a hint of pressure
-  let crush = 0;
-  if (state.player.depth === "abyss") {
-    // Scale with hull damage at abyss — worse hull = more intense
-    crush = 0.6 + 0.4 * Math.max(0, 1 - state.player.hull / 100);
-  } else if (state.player.depth === "deep") {
-    crush = 0.15;
-  }
-
-  // ── Proximity to nearest hostile ──────────────────────────────────
-  let proximity = 0;
-  let nearestDist = Infinity;
-  let nearestType = "";
-  for (const c of state.contacts) {
-    if (!c.alive) continue;
-    if (c.type === "obstacle" || c.type === "decoy") continue;
-    const d = distanceTo(state.player, c);
-    if (d < nearestDist) {
-      nearestDist = d;
-      nearestType = c.type;
-    }
-  }
-  if (nearestDist < 40) {
-    // 0 at 40 units, 1 at 0 units — inverse square for dramatic ramp
-    const norm = 1 - nearestDist / 40;
-    proximity = norm * norm;
-  }
-
-  // ── Being pursued (enemies in track/attack AI state) ──────────────
-  let pursuit = 0;
-  let pursuers = 0;
-  for (const c of state.contacts) {
-    if (!c.alive) continue;
-    if (c.type === "obstacle" || c.type === "decoy" || c.type === "monster") continue;
-    if (c.aiState === "track" || c.aiState === "firing-solution" || c.aiState === "attack") {
-      pursuers++;
-    }
-  }
-  // Monster approaching/striking counts heavily
-  for (const c of state.contacts) {
-    if (c.type === "monster" && c.alive) {
-      if (c.monsterStage === "striking") pursuers += 3;
-      else if (c.monsterStage === "approaching") pursuers += 2;
-      else if (c.monsterStage === "stalking") pursuers += 1;
-    }
-  }
-  if (pursuers >= 3) pursuit = 1.0;
-  else if (pursuers === 2) pursuit = 0.7;
-  else if (pursuers === 1) pursuit = 0.4;
-
-  // ── Composite — weighted blend, clamped 0–1 ──────────────────────
-  const total = Math.min(1, crush * 0.35 + proximity * 0.35 + pursuit * 0.3);
-
-  // ── Tier ──────────────────────────────────────────────────────────
-  let tier: "calm" | "tense" | "danger" | "critical" = "calm";
-  if (total >= 0.7) tier = "critical";
-  else if (total >= 0.4) tier = "danger";
-  else if (total >= 0.15) tier = "tense";
-
-  return { total, crush, proximity, pursuit, tier, nearestDist, nearestType, pursuers };
-}
+// Use the shared computeEnvironmentIntensity from submarine-ui.ts
+const computeEnvironmentIntensity = computeEnvIntensity;
 
 // ─── Proximity alarm lamp ────────────────────────────────────────────────────
 // Fixed-position pulsing light like a submarine alarm — no layout shift.
@@ -182,33 +132,17 @@ function ImpactFlash({ lastCue, cueNonce }: { lastCue: GameState["lastCue"]; cue
 // Strobing text banner for active combat — "TORPEDO INCOMING" / "DEPTH CHARGES" etc.
 
 function CombatAlertBanner({ state }: { state: GameState }) {
-  const hasDC = state.depthCharges.length > 0;
-  const hasAttacker = state.contacts.some(c =>
-    c.alive && (c.aiState === "attack" || (c.type === "monster" && c.monsterStage === "striking"))
-  );
-  const hasFiringSolution = state.contacts.some(c =>
-    c.alive && c.aiState === "firing-solution"
-  );
+  const banner = getCombatBanner(state);
+  if (!banner) return null;
 
-  if (!hasDC && !hasAttacker && !hasFiringSolution) return null;
-
-  let text = "";
-  let bannerClass = styles.combatBannerTracked;
-
-  if (hasDC) {
-    text = "⚠ DEPTH CHARGES ⚠";
-    bannerClass = styles.combatBannerEngagement;
-  } else if (hasAttacker) {
-    text = "⚠ UNDER ATTACK ⚠";
-    bannerClass = styles.combatBannerEngagement;
-  } else if (hasFiringSolution) {
-    text = "⚠ FIRING SOLUTION — EVADE ⚠";
-    bannerClass = styles.combatBannerLocked;
-  }
+  const bannerClass =
+    banner.tone === "engagement" ? styles.combatBannerEngagement :
+    banner.tone === "locked" ? styles.combatBannerLocked :
+    styles.combatBannerTracked;
 
   return (
     <div className={`${styles.combatBanner} ${bannerClass}`}>
-      <span>{text}</span>
+      <span>{banner.text}</span>
     </div>
   );
 }
@@ -279,39 +213,7 @@ function useGameState() {
   return useReducer(gameReducer, undefined, () => createInitialState());
 }
 
-// ─── Input hint ────────────────────────────────────────────────────────────────
-
-function deriveInputHint(state: GameState): string {
-  const { phase, player, contacts, targetId, lockProgress, objective } = state;
-
-  if (phase === "complete" || phase === "failed") return "R to restart";
-
-  const monsterStriking = contacts.some(
-    (c) => c.type === "monster" && c.alive && c.monsterStage === "striking",
-  );
-  if (monsterStriking) return "quiet  —  ask about monster";
-
-  const monsterApproaching = contacts.some(
-    (c) => c.type === "monster" && c.alive && c.monsterStage === "approaching",
-  );
-  if (monsterApproaching) return "flank  —  ask about monster";
-
-  if (player.hull < 30) return "status  —  ask about hull";
-  if (player.battery < 25) return "status  —  ask about battery";
-
-  if (phase === "extraction") return "ask about extraction  —  where";
-
-  if (targetId && lockProgress >= 100) return "fire  —  lock is ready";
-  if (targetId && lockProgress > 0) return `lock settling (${Math.round(lockProgress)}%)  —  hold course`;
-
-  const subsLeft = objective.requiredSubs - objective.subsDestroyed;
-  const boatsLeft = objective.requiredBoats - objective.boatsDestroyed;
-
-  if (subsLeft > 0) return "ping  —  lock  —  fire  —  ask about sub";
-  if (boatsLeft > 0) return "ping  —  switch to sonar  —  lock  —  fire";
-
-  return "where  —  ask about extraction";
-}
+// Use the shared deriveHint from submarine-ui.ts
 
 // ─── Sub-components ────────────────────────────────────────────────────────────
 
@@ -347,6 +249,8 @@ const DEPTH_METRES: Record<DepthBand, string> = {
   deep: "-80 m",
   abyss: "-250 m",
 };
+
+const XRAY_PRESET_STORAGE_KEY = "ascii-submarine:xray-preset";
 
 function DepthGauge({ depth }: { depth: DepthBand }) {
   const bands: { id: DepthBand; label: string }[] = [
@@ -388,10 +292,11 @@ function SensorPanel({
   intensity: EnvironmentIntensity;
 }) {
   const lockStage = getLockStage(state);
+  const weakestAxis = state.lockSolution.weakestAxis ? ` ${state.lockSolution.weakestAxis.toUpperCase()}` : "";
   const lockLabel =
     lockStage === "fire-ready" ? "FIRE READY" :
-    lockStage === "locked"     ? `LOCK ${Math.round(state.lockProgress)}%` :
-    lockStage === "tracked"    ? `TRACK ${Math.round(state.lockProgress)}%` :
+    lockStage === "locked"     ? `LOCK ${Math.round(state.lockProgress)}%${weakestAxis}` :
+    lockStage === "tracked"    ? `TRACK ${Math.round(state.lockProgress)}%${weakestAxis}` :
     lockStage === "painted"    ? "PAINTED" : "";
 
   const preRef = useRef<HTMLPreElement>(null);
@@ -400,6 +305,27 @@ function SensorPanel({
   const [dims, setDims] = useState({ cols: 60, rows: 22 });
   const [canvasDims, setCanvasDims] = useState({ width: 400, height: 300 });
   const [sonarDims, setSonarDims] = useState({ width: 160, height: 120 });
+  const [xrayPreset, setXrayPreset] = useState<XRayStylePreset>(() => {
+    if (typeof window === "undefined") return "survey";
+    try {
+      const saved = window.localStorage.getItem(XRAY_PRESET_STORAGE_KEY);
+      return XRAY_STYLE_OPTIONS.some((option) => option.id === saved)
+        ? (saved as XRayStylePreset)
+        : "survey";
+    } catch {
+      return "survey";
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(XRAY_PRESET_STORAGE_KEY, xrayPreset);
+    } catch {
+      // Ignore storage failures for embedded/sandboxed sessions.
+    }
+  }, [xrayPreset]);
+
+  const xrayMeta = XRAY_STYLE_OPTIONS.find((option) => option.id === xrayPreset) ?? XRAY_STYLE_OPTIONS[0];
 
   // Measure text dimensions for map mode
   useLayoutEffect(() => {
@@ -478,11 +404,6 @@ function SensorPanel({
     return () => ro.disconnect();
   }, [showMap]);
 
-  const headingCardinal = (h: number): string => {
-    const dirs = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
-    return dirs[Math.round(((h % 360) + 360) % 360 / 22.5) % 16];
-  };
-
   const speedIdx = state.player.speed === "silent" ? 0 : state.player.speed === "standard" ? 1 : 2;
   const hdg = Math.round(state.player.heading);
   const compassNeedle = `rotate(${hdg}deg)`;
@@ -553,8 +474,34 @@ function SensorPanel({
           <RadarCanvas state={state} width={canvasDims.width} height={canvasDims.height} corruption={corruption} />
           {/* Sonar camera inset — picture-in-picture */}
           <div ref={sonarInsetRef} className={styles.sonarInset}>
-            <SonarCameraCanvas state={state} width={sonarDims.width} height={sonarDims.height} corruption={corruption} />
-            <div className={styles.sonarInsetLabel}>X-RAY SONAR</div>
+            <SonarCameraCanvas
+              state={state}
+              width={sonarDims.width}
+              height={sonarDims.height}
+              corruption={corruption}
+              preset={xrayPreset}
+            />
+            <div className={styles.sonarInsetHeader}>
+              <div className={styles.sonarInsetTitleBlock}>
+                <div className={styles.sonarInsetLabel}>X-RAY SONAR</div>
+                <div className={styles.sonarInsetPreset}>{xrayMeta.label}</div>
+              </div>
+            </div>
+            <div className={styles.sonarInsetTagline}>{xrayMeta.tagline}</div>
+            <div className={styles.sonarPresetStrip}>
+              {XRAY_STYLE_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className={`${styles.sonarPresetButton} ${option.id === xrayPreset ? styles.sonarPresetButtonActive : ""}`}
+                  onClick={() => setXrayPreset(option.id)}
+                  aria-pressed={option.id === xrayPreset}
+                  title={option.label}
+                >
+                  {option.shortLabel}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -579,7 +526,196 @@ interface EldritchEntry {
   tick: number;
 }
 
-// TerminalPanel removed — merged into OpsPanel above
+type TerminalDeskView = "bridge" | "world" | "manual";
+
+function TerminalViewTabs({
+  active,
+  onSelect,
+}: {
+  active: TerminalDeskView;
+  onSelect: (view: TerminalDeskView) => void;
+}) {
+  const tabs: { id: TerminalDeskView; label: string; detail: string }[] = [
+    { id: "bridge", label: "Bridge", detail: "Live command log" },
+    { id: "world", label: "World", detail: "Lore and atmosphere" },
+    { id: "manual", label: "Manual", detail: "Controls and prompt deck" },
+  ];
+
+  return (
+    <div className={styles.terminalTabs}>
+      {tabs.map((tab) => (
+        <button
+          key={tab.id}
+          type="button"
+          className={`${styles.terminalTab} ${active === tab.id ? styles.terminalTabActive : ""}`}
+          onClick={() => onSelect(tab.id)}
+        >
+          <span>{tab.label}</span>
+          <small>{tab.detail}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function PromptGroupSection({
+  group,
+  onCommand,
+}: {
+  group: TerminalPromptGroup;
+  onCommand: (command: string) => void;
+}) {
+  return (
+    <section className={styles.promptGroup}>
+      <div className={styles.promptGroupHeader}>
+        <strong>{group.title}</strong>
+        <span>{group.summary}</span>
+      </div>
+      <div className={styles.promptChipList}>
+        {group.chips.map((chip) => (
+          <button key={chip.id} type="button" className={styles.promptChip} onClick={() => onCommand(chip.command)}>
+            <span className={styles.promptChipLabel}>{chip.label}</span>
+            <span className={styles.promptChipCommand}>{chip.command}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function StoryCardSection({
+  card,
+  onCommand,
+}: {
+  card: TerminalStoryCard;
+  onCommand: (command: string) => void;
+}) {
+  return (
+    <article className={`${styles.storyCard} ${styles[`storyCard${card.accent[0].toUpperCase()}${card.accent.slice(1)}`]}`}>
+      <header className={styles.storyCardHeader}>
+        <span className={styles.storyCardKicker}>{card.kicker}</span>
+        <strong>{card.title}</strong>
+      </header>
+      <div className={styles.storyCardBody}>
+        {card.body.map((line, index) => (
+          <p key={`${card.id}-${index}`}>{line}</p>
+        ))}
+      </div>
+      <div className={styles.storyCardCommands}>
+        {card.commands.map((command) => (
+          <button key={`${card.id}-${command}`} type="button" className={styles.storyCardCommand} onClick={() => onCommand(command)}>
+            {command}
+          </button>
+        ))}
+      </div>
+    </article>
+  );
+}
+
+function TranscriptLine({
+  speaker,
+  text,
+  toneClassName,
+  tick,
+}: {
+  speaker: string;
+  text: string;
+  toneClassName: string;
+  tick: number;
+}) {
+  return (
+    <div className={`${styles.terminalLine} ${toneClassName}`}>
+      <div className={styles.terminalMeta}>
+        <span className={styles.terminalSpeaker}>{speaker}</span>
+        <span className={styles.terminalTick}>T+{String(tick).padStart(4, "0")}</span>
+      </div>
+      <span>{text}</span>
+    </div>
+  );
+}
+
+function SuggestionBar({
+  suggestions,
+  onCommand,
+}: {
+  suggestions: TerminalSuggestion[];
+  onCommand: (command: string) => void;
+}) {
+  return (
+    <div className={styles.suggestionBar}>
+      {suggestions.map((suggestion) => (
+        <button key={suggestion.id} type="button" className={styles.suggestionChip} onClick={() => onCommand(suggestion.command)}>
+          <span>{suggestion.label}</span>
+          <small>{suggestion.command}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ManualShortcutGrid({
+  promptGroups,
+  onCommand,
+}: {
+  promptGroups: TerminalPromptGroup[];
+  onCommand: (command: string) => void;
+}) {
+  const keyRows: [string, string][] = [
+    ["A / Left", "Turn left"],
+    ["D / Right", "Turn right"],
+    ["1 / 2 / 3", "Silent / Standard / Flank"],
+    ["[ / ]", "Depth up / down"],
+    ["Space", "Sonar ping"],
+    ["L / F", "Lock / fire"],
+    ["Q / G", "Quiet / deploy decoy"],
+    ["B / E / K", "Bottom sit / emergency blow / knuckle"],
+    ["P / N", "Passive sonar / fire noisemaker"],
+    ["Tab", "Autocomplete command suggestion"],
+    ["Up / Down", "Terminal command history"],
+  ];
+
+  return (
+    <div className={styles.manualGrid}>
+      <section className={styles.manualCard}>
+        <header className={styles.manualCardHeader}>
+          <strong>Keyboard Flow</strong>
+          <span>Hands on helm, not hidden menus</span>
+        </header>
+        <div className={styles.keyGrid}>
+          {keyRows.map(([bind, desc]) => (
+            <div key={bind} className={styles.keyRow}>
+              <span className={styles.keyBind}>{bind}</span>
+              <span className={styles.keyDesc}>{desc}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+      <section className={styles.manualCard}>
+        <header className={styles.manualCardHeader}>
+          <strong>Prompt Deck</strong>
+          <span>Click a prompt to run it immediately</span>
+        </header>
+        <div className={styles.manualPromptDeck}>
+          {promptGroups.map((group) => (
+            <div key={group.id} className={styles.manualPromptGroup}>
+              <span className={styles.manualPromptTitle}>{group.title}</span>
+              <div className={styles.manualPromptList}>
+                {group.chips.slice(0, 4).map((chip: TerminalCommandChip) => (
+                  <button key={chip.id} type="button" className={styles.manualPromptChip} onClick={() => onCommand(chip.command)}>
+                    <strong>{chip.label}</strong>
+                    <small>{chip.command}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+// TerminalPanel removed - merged into OpsPanel above
 
 function OpsPanel({
   state,
@@ -596,6 +732,7 @@ function OpsPanel({
   stuckGauges,
   gaugeStatic,
   onUnstickGauge,
+  zoneName,
 }: {
   state: GameState;
   onAction: (a: GameAction) => void;
@@ -611,13 +748,19 @@ function OpsPanel({
   stuckGauges: Record<string, string>;
   gaugeStatic: Set<string>;
   onUnstickGauge: (label: string) => void;
+  zoneName?: string;
 }) {
   const mission = missionStatus(state);
-  const hint = deriveInputHint(state);
-  const [showKeys, setShowKeys] = useState(false);
+  const hint = deriveHint(state);
+  const [activeView, setActiveView] = useState<TerminalDeskView>("bridge");
+  const [commandHistory, setCommandHistory] = useState<string[]>([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const [historyDraft, setHistoryDraft] = useState("");
   const hasCrew = state.crewRoster.members.length > 0;
+  const deferredInput = useDeferredValue(input);
+  const terminalExperience = buildTerminalExperience(state, { zoneName });
+  const suggestions = getTerminalSuggestions(deferredInput, terminalExperience.promptGroups, 6);
 
-  // Breathing/bleed classes for eldritch effects
   const breatheClass =
     corruption >= 70 ? styles.eldritchBreatheFast :
     corruption >= 40 ? styles.eldritchBreatheMid :
@@ -628,7 +771,70 @@ function OpsPanel({
     corruption >= 40 ? styles.eldritchBleedMid :
     corruption >= 20 ? styles.eldritchBleedLight : "";
 
-  // Build merged transcript entries with eldritch injections
+  const runTerminalCommand = useCallback((command: string) => {
+    const trimmed = command.trim();
+    if (!trimmed) return;
+
+    setCommandHistory((prev) => {
+      const next = prev[prev.length - 1] === trimmed ? prev : [...prev, trimmed];
+      return next.slice(-24);
+    });
+    setHistoryIndex(-1);
+    setHistoryDraft("");
+    onSubmit(trimmed);
+  }, [onSubmit]);
+
+  const handleInputChange = (nextValue: string) => {
+    if (historyIndex !== -1) {
+      setHistoryIndex(-1);
+      setHistoryDraft("");
+    }
+    setInput(nextValue);
+  };
+
+  const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Tab" && suggestions[0]) {
+      event.preventDefault();
+      setInput(suggestions[0].command);
+      setHistoryIndex(-1);
+      return;
+    }
+
+    if (event.key === "ArrowUp") {
+      if (commandHistory.length === 0) return;
+      event.preventDefault();
+      const nextIndex = historyIndex === -1 ? commandHistory.length - 1 : Math.max(0, historyIndex - 1);
+      if (historyIndex === -1) {
+        setHistoryDraft(input);
+      }
+      setHistoryIndex(nextIndex);
+      setInput(commandHistory[nextIndex]);
+      return;
+    }
+
+    if (event.key === "ArrowDown") {
+      if (historyIndex === -1) return;
+      event.preventDefault();
+      const nextIndex = historyIndex + 1;
+      if (nextIndex >= commandHistory.length) {
+        setHistoryIndex(-1);
+        setInput(historyDraft);
+        setHistoryDraft("");
+        return;
+      }
+      setHistoryIndex(nextIndex);
+      setInput(commandHistory[nextIndex]);
+      return;
+    }
+
+    if (event.key === "Escape" && input.length > 0) {
+      event.preventDefault();
+      setHistoryIndex(-1);
+      setHistoryDraft("");
+      setInput("");
+    }
+  };
+
   const mergedEntries: { key: string; element: React.ReactNode }[] = [];
 
   for (const entry of state.transcript) {
@@ -643,10 +849,12 @@ function OpsPanel({
     mergedEntries.push({
       key: entry.id,
       element: (
-        <div className={`${styles.terminalLine} ${styles[entry.speaker]} ${styles[entry.tone]}`}>
-          <span className={styles.terminalSpeaker}>{entry.speaker}</span>
-          <span>{text}</span>
-        </div>
+        <TranscriptLine
+          speaker={entry.speaker}
+          text={text}
+          toneClassName={`${styles[entry.speaker]} ${styles[entry.tone]}`}
+          tick={entry.tick}
+        />
       ),
     });
 
@@ -656,19 +864,14 @@ function OpsPanel({
           e.type === "narrator-lie" ? styles.narratorLie :
           e.type === "self-aware" ? styles.selfAwareMsg :
           e.type === "fourth-wall" ? styles.fourthWallMsg :
-          e.type === "refusal" ? styles.refusalMsg : "";
+          styles.refusalMsg;
 
         const speaker = e.type === "fourth-wall" ? "system" : "terminal";
         const eText = corruption >= 15 ? applyZalgoText(e.text, corruption * 0.5, Math.random) : e.text;
 
         mergedEntries.push({
           key: e.id,
-          element: (
-            <div className={`${styles.terminalLine} ${styleClass}`}>
-              <span className={styles.terminalSpeaker}>{speaker}</span>
-              <span>{eText}</span>
-            </div>
-          ),
+          element: <TranscriptLine speaker={speaker} text={eText} toneClassName={styleClass} tick={e.tick} />,
         });
       }
     }
@@ -681,17 +884,12 @@ function OpsPanel({
         e.type === "narrator-lie" ? styles.narratorLie :
         e.type === "self-aware" ? styles.selfAwareMsg :
         e.type === "fourth-wall" ? styles.fourthWallMsg :
-        e.type === "refusal" ? styles.refusalMsg : "";
+        styles.refusalMsg;
 
       const speaker = e.type === "fourth-wall" ? "system" : "terminal";
       mergedEntries.push({
         key: e.id,
-        element: (
-          <div className={`${styles.terminalLine} ${styleClass}`}>
-            <span className={styles.terminalSpeaker}>{speaker}</span>
-            <span>{e.text}</span>
-          </div>
-        ),
+        element: <TranscriptLine speaker={speaker} text={e.text} toneClassName={styleClass} tick={e.tick} />,
       });
     }
   }
@@ -708,39 +906,36 @@ function OpsPanel({
 
   return (
     <div className={`${styles.opsPanel} ${bleedClass}`}>
-      {/* Header */}
       <div className={styles.panelHeader}>
         <span>ORPHEUS TERMINAL</span>
         <span className={styles.panelHeaderRight}>
-          {state.phase.toUpperCase()} | {mission.objectiveLine}
+          {(zoneName ?? state.phase).toUpperCase()} | {mission.objectiveLine}
         </span>
-        <button
-          type="button"
-          className={styles.keysToggle}
-          onClick={() => setShowKeys((v) => !v)}
-          title="Keyboard shortcuts"
-        >
-          ?
-        </button>
       </div>
+      <TerminalViewTabs active={activeView} onSelect={setActiveView} />
 
-      {/* Vitals strip — compact horizontal row */}
       <div className={styles.vitalsStrip}>
         <StatusBlock {...gaugeProps("Hull", `${Math.round(state.player.hull)}%`, state.player.hull < 35)} />
         <StatusBlock {...gaugeProps("Batt", `${Math.round(state.player.battery)}%`, state.player.battery < 35)} />
         <StatusBlock {...gaugeProps("Noise", `${Math.round(state.player.noise)}`, state.player.noise > 60)} />
         <StatusBlock {...gaugeProps("Stress", `${Math.round(state.player.stress)}`, state.player.stress > 65)} />
         <StatusBlock {...gaugeProps("Torps", `${state.player.torpedoes}`, state.player.torpedoes === 0)} />
+        {state.player.noisemakerTorpedoes > 0 && <StatusBlock {...gaugeProps("NM", `${state.player.noisemakerTorpedoes}`)} />}
+        {state.player.passiveSonar && <StatusBlock {...gaugeProps("Mode", "PASSIVE")} />}
+        {state.player.barnacleCount > 0 && <StatusBlock {...gaugeProps("BARN", `x${state.player.barnacleCount}`, true)} />}
+        {state.player.bottomSitting && <StatusBlock {...gaugeProps("BOTTOM", "SIT")} />}
+        {state.player.emergencyBlowTicks > 0 && <StatusBlock {...gaugeProps("E-BLOW", "^^^", true)} />}
         {state.crewRoster.members.length > 0 && (
-          <StatusBlock {...gaugeProps(
-            "Crew",
-            `${state.crewRoster.members.filter(m => m.alive).length}/${state.crewRoster.members.length}`,
-            state.crewRoster.members.some(m => !m.alive) || state.crewRoster.members.some(m => m.alive && m.injury > 60),
-          )} />
+          <StatusBlock
+            {...gaugeProps(
+              "Crew",
+              `${state.crewRoster.members.filter((member) => member.alive).length}/${state.crewRoster.members.length}`,
+              state.crewRoster.members.some((member) => !member.alive || (member.alive && member.injury > 60)),
+            )}
+          />
         )}
       </div>
 
-      {/* Intel row — proximity + mission side by side */}
       <div className={styles.intelRow}>
         <pre className={styles.proximityDisplay}>{renderProximity(state)}</pre>
         <div className={styles.missionInfo}>
@@ -762,99 +957,111 @@ function OpsPanel({
         </div>
       </div>
 
-      {/* Crew panel (top) + Terminal log + input (bottom) */}
+      {state.directionalAlerts.length > 0 && (
+        <div className={styles.directionalAlerts}>
+          {state.directionalAlerts.map((alert, index) => (
+            <span key={index} className={styles.directionalAlert} data-range={alert.distance < 20 ? "close" : alert.distance < 40 ? "mid" : "far"}>
+              {headingCardinal(alert.bearing)} {Math.round(alert.distance)}u{" "}
+              {alert.type === "destroyer" || alert.type === "frigate" || alert.type === "hunter-killer"
+                ? "^"
+                : alert.type === "submarine" || alert.type === "ambush-sub" || alert.type === "noisemaker-sub"
+                  ? "<>"
+                  : "o"}
+            </span>
+          ))}
+        </div>
+      )}
+
       <div className={hasCrew ? styles.terminalCrewSplit : styles.terminalFull}>
         {hasCrew && <CrewPanel state={state} onAction={onAction} />}
         <div className={styles.terminalBottom}>
-          <div className={`${styles.terminalLog} ${breatheClass}`} ref={terminalRef} style={{ position: "relative" }}>
-            {mergedEntries.map((m) => (
-              <div key={m.key}>{m.element}</div>
-            ))}
+          <div className={styles.terminalWorkspace}>
+            <aside className={styles.terminalSidebar}>
+              {terminalExperience.promptGroups.map((group) => (
+                <PromptGroupSection key={group.id} group={group} onCommand={runTerminalCommand} />
+              ))}
+            </aside>
+            <div className={styles.terminalViewport}>
+              {activeView === "bridge" && (
+                <div className={`${styles.terminalLog} ${breatheClass}`} ref={terminalRef} style={{ position: "relative" }}>
+                  {mergedEntries.map((entry) => (
+                    <div key={entry.key}>{entry.element}</div>
+                  ))}
 
-            {phantomLine && (
-              <div
-                className={styles.phantomLine}
-                style={{ bottom: `${phantomLine.bottom}%` }}
-              >
-                {phantomLine.entry.speaker}: {phantomLine.entry.text}
-              </div>
-            )}
+                  {phantomLine && (
+                    <div className={styles.phantomLine} style={{ bottom: `${phantomLine.bottom}%` }}>
+                      {phantomLine.entry.speaker}: {phantomLine.entry.text}
+                    </div>
+                  )}
 
-            {hiddenMessages.map((hm) => (
-              <div
-                key={hm.id}
-                className={`${styles.hiddenMessage} ${
-                  hm.brightness < 0.33 ? styles.hiddenMessageDim :
-                  hm.brightness < 0.66 ? styles.hiddenMessageMid :
-                  styles.hiddenMessageBright
-                }`}
-                style={{ top: `${hm.top}%`, left: `${hm.left}%` }}
-              >
-                {hm.text}
-              </div>
-            ))}
-          </div>
-          <div className={styles.controlsRow}>
-            <form
-              className={styles.terminalForm}
-              onSubmit={(e) => {
-                e.preventDefault();
-                onSubmit(input);
-              }}
-            >
-              <span className={styles.prompt}>&gt;</span>
-              <input
-                aria-label="Terminal input"
-                className={`${styles.terminalInput} ${isPossessed ? styles.terminalInputPossessed : ""}`}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder={hint}
-              />
-            </form>
-            <div className={styles.quickControls}>
-              <button type="button" onClick={() => onAction({ type: "PING" })}>Ping</button>
-              <button type="button" onClick={() => onAction({ type: "LOCK_TARGET" })}>Lock</button>
-              <button type="button" onClick={() => onAction({ type: "FIRE" })}>Fire</button>
-              <button type="button" onClick={() => onAction({ type: "QUIET" })}>Quiet</button>
+                  {hiddenMessages.map((message) => (
+                    <div
+                      key={message.id}
+                      className={`${styles.hiddenMessage} ${
+                        message.brightness < 0.33 ? styles.hiddenMessageDim :
+                        message.brightness < 0.66 ? styles.hiddenMessageMid :
+                        styles.hiddenMessageBright
+                      }`}
+                      style={{ top: `${message.top}%`, left: `${message.left}%` }}
+                    >
+                      {message.text}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {activeView === "world" && (
+                <div className={styles.worldDeck}>
+                  {terminalExperience.storyCards.map((card) => (
+                    <StoryCardSection key={card.id} card={card} onCommand={runTerminalCommand} />
+                  ))}
+                </div>
+              )}
+              {activeView === "manual" && (
+                <ManualShortcutGrid promptGroups={terminalExperience.promptGroups} onCommand={runTerminalCommand} />
+              )}
             </div>
+          </div>
+          <div className={styles.controlsDock}>
+            <div className={styles.controlsRow}>
+              <form
+                className={styles.terminalForm}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  runTerminalCommand(input);
+                }}
+              >
+                <span className={styles.prompt}>&gt;</span>
+                <input
+                  aria-label="Terminal input"
+                  className={`${styles.terminalInput} ${isPossessed ? styles.terminalInputPossessed : ""}`}
+                  value={input}
+                  onChange={(event) => handleInputChange(event.target.value)}
+                  onKeyDown={handleInputKeyDown}
+                  placeholder={hint}
+                />
+              </form>
+              <div className={styles.quickControls}>
+                <button type="button" onClick={() => onAction({ type: "PING" })} disabled={state.player.passiveSonar}>Ping</button>
+                <button type="button" onClick={() => onAction({ type: "LOCK_TARGET" })}>Lock</button>
+                <button type="button" onClick={() => onAction({ type: "FIRE" })}>Fire</button>
+                <button type="button" onClick={() => onAction({ type: "QUIET" })}>Quiet</button>
+                <button type="button" onClick={() => onAction({ type: "KNUCKLE_TURN" })}>Knuckle</button>
+                <button
+                  type="button"
+                  onClick={() => onAction({ type: "TOGGLE_PASSIVE_SONAR" })}
+                  className={state.player.passiveSonar ? styles.activeToggle : ""}
+                >
+                  Passive
+                </button>
+              </div>
+            </div>
+            <SuggestionBar suggestions={suggestions} onCommand={runTerminalCommand} />
           </div>
         </div>
       </div>
-
-      {/* Keys overlay */}
-      {showKeys && (
-        <div className={styles.keysOverlay}>
-          <div className={styles.keysOverlayHeader}>
-            <span>KEYBOARD SHORTCUTS</span>
-            <button type="button" onClick={() => setShowKeys(false)}>X</button>
-          </div>
-          <div className={styles.keysTab}>
-            {[
-              ["A / ←", "Turn left"],
-              ["D / →", "Turn right"],
-              ["1 / 2 / 3", "Silent / Standard / Flank"],
-              ["[ / ]", "Depth up / down"],
-              ["TAB", "Swap sensor view"],
-              ["SPACE", "Sonar ping"],
-              ["L", "Lock target"],
-              ["F", "Fire torpedo"],
-              ["Q", "Quiet running"],
-              ["G", "Deploy decoy"],
-              ["R", "New run"],
-            ].map(([bind, desc]) => (
-              <div key={bind} className={styles.keyRow}>
-                <span className={styles.keyBind}>{bind}</span>
-                <span className={styles.keyDesc}>{desc}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
-
-// ─── Mission End Overlay ────────────────────────────────────────────────────────
 
 function MissionEndOverlay({
   phase,
@@ -1218,6 +1425,21 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
       case "g":
         handleAction({ type: "DEPLOY_DECOY" });
         break;
+      case "b":
+        handleAction({ type: "BOTTOM_SIT" });
+        break;
+      case "e":
+        handleAction({ type: "EMERGENCY_BLOW" });
+        break;
+      case "k":
+        handleAction({ type: "KNUCKLE_TURN" });
+        break;
+      case "p":
+        handleAction({ type: "TOGGLE_PASSIVE_SONAR" });
+        break;
+      case "n":
+        handleAction({ type: "FIRE_NOISEMAKER" });
+        break;
       case "r":
         if (isCampaign) {
           // In campaign mode, R returns to title after mission ends
@@ -1270,7 +1492,9 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
     const t = state.targetId ? state.contacts.find((c) => c.id === state.targetId) : null;
     if (!t) return "No target — ping to reveal contacts, then lock.";
     const snap = getContactSnapshot(state, t);
-    return `${t.type.toUpperCase()} ${t.label} | RNG ${snap.distance.toFixed(1)} | REL ${Math.round(snap.relativeBearing)}`;
+    const weakest = state.lockSolution.weakestAxis ? ` | WEAK ${state.lockSolution.weakestAxis.toUpperCase()}` : "";
+    const hunt = state.hunt.stage !== "cold" ? ` | HUNT ${state.hunt.stage.toUpperCase()}` : "";
+    return `${t.type.toUpperCase()} ${t.label} | RNG ${snap.distance.toFixed(1)} | REL ${Math.round(snap.relativeBearing)}${weakest}${hunt}`;
   })();
 
   return (
@@ -1299,6 +1523,11 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
         data-corruption={isCampaign ? getCorruptionTier(campaignState.run?.corruption ?? 0) : "none"}
         data-intensity={envIntensity.tier}
         data-depth-band={state.player.depth}
+        data-high-tension={envIntensity.highTension ? "true" : "false"}
+        data-bottom-sitting={state.player.bottomSitting ? "true" : "false"}
+        data-passive-sonar={state.player.passiveSonar ? "true" : "false"}
+        data-barnacle={state.player.barnacleCount > 0 ? "true" : "false"}
+        data-in-vent={state.sessionFlags.inVent ? "true" : "false"}
       >
         {/* Compact header */}
         <header className={styles.topBar}>
@@ -1353,6 +1582,9 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
             stuckGauges={stuckGauges}
             gaugeStatic={gaugeStatic}
             onUnstickGauge={handleUnstickGauge}
+            zoneName={isCampaign && campaignState.run?.currentZoneId
+              ? getZoneTemplate(campaignState.run.currentZoneId).name
+              : undefined}
           />
         </div>
       </div>
@@ -1380,3 +1612,5 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
     </main>
   );
 }
+
+
