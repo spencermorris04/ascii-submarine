@@ -15,6 +15,11 @@ export interface EnvironmentIntensity {
   nearestDist: number;
   nearestType: string;
   pursuers: number;
+  highTension: boolean;
+  bottomSitting: boolean;
+  passiveSonar: boolean;
+  barnacleAttached: boolean;
+  inVent: boolean;
 }
 
 // ─── Pink noise buffer (Voss-McCartney algorithm) ──────────────────────────────
@@ -520,6 +525,237 @@ async function playCueTorpedoIncoming() {
   fireOnce(alert, "A6", 0.07, now);
 }
 
+// Emergency blow: violent ballast dump — rushing air + rising pitch + hull stress
+async function playCueEmergencyBlow() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Massive air rush
+  const rush = new Tone.NoiseSynth({
+    noise: { type: "white" },
+    envelope: { attack: 0.02, decay: 1.2, sustain: 0.3, release: 0.6 },
+    volume: -6,
+  }).connect(bus.lpf);
+  fireNoise(rush, 2.0, now);
+
+  // Rising pitch — ascending emergency
+  const rise = new Tone.FMSynth({
+    harmonicity: 2, modulationIndex: 6,
+    oscillator: { type: "sawtooth4" },
+    envelope: { attack: 0.1, decay: 1.5, sustain: 0.2, release: 0.4 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.15, decay: 1.0, sustain: 0.1, release: 0.3 },
+    volume: -12,
+  }).connect(bus.lpf);
+  rise.triggerAttackRelease("C2", 2.0, now);
+  rise.frequency.exponentialRampTo("C4", 1.5, now + 0.2);
+  setTimeout(() => { try { rise.dispose(); } catch { /* ok */ } }, 6000);
+
+  // Tank thump
+  const thump = new Tone.MembraneSynth({
+    pitchDecay: 0.2, octaves: 3,
+    envelope: { attack: 0.002, decay: 0.4, sustain: 0, release: 0.3 },
+    volume: -8,
+  }).connect(bus.lpf);
+  fireOnce(thump, "D1", 0.5, now + 0.05);
+}
+
+// Knuckle turn: sharp cavitation burst — bubble noise + metallic snap
+async function playCueKnuckle() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Cavitation burst — white noise snap
+  const cav = new Tone.NoiseSynth({
+    noise: { type: "white" },
+    envelope: { attack: 0.001, decay: 0.15, sustain: 0, release: 0.1 },
+    volume: -10,
+  }).connect(bus.lpf);
+  fireNoise(cav, 0.2, now);
+
+  // Metallic rudder snap
+  const snap = new Tone.MetalSynth({
+    envelope: { attack: 0.001, decay: 0.3, release: 0.15 },
+    harmonicity: 4, modulationIndex: 14, resonance: 2000, octaves: 1,
+    volume: -14,
+  }).connect(bus.lpf);
+  snap.frequency.value = 400;
+  snap.triggerAttackRelease("16n", now + 0.02);
+  setTimeout(() => { try { snap.dispose(); } catch { /* ok */ } }, 3000);
+
+  // Water turbulence trail
+  const turb = new Tone.NoiseSynth({
+    noise: { type: "brown" },
+    envelope: { attack: 0.05, decay: 0.6, sustain: 0.1, release: 0.3 },
+    volume: -16,
+  }).connect(bus.lpf);
+  fireNoise(turb, 0.8, now + 0.05);
+}
+
+// Barnacle attach: wet organic squelch + crackling
+async function playCueBarnacle() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Wet squelch — FM with rapid modulation
+  const squelch = new Tone.FMSynth({
+    harmonicity: 5, modulationIndex: 12,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.002, decay: 0.2, sustain: 0, release: 0.1 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.003, decay: 0.15, sustain: 0, release: 0.08 },
+    volume: -14,
+  }).connect(bus.lpf);
+  fireOnce(squelch, "G3", 0.25, now);
+
+  // Crackling attachment
+  const crackle = new Tone.NoiseSynth({
+    noise: { type: "pink" },
+    envelope: { attack: 0.01, decay: 0.3, sustain: 0.05, release: 0.15 },
+    volume: -18,
+  }).connect(bus.lpf);
+  fireNoise(crackle, 0.4, now + 0.05);
+}
+
+// Sonobuoy deployment: splash + sonar chirp
+async function playCueSonobuoy() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Splash
+  const splash = new Tone.NoiseSynth({
+    noise: { type: "white" },
+    envelope: { attack: 0.005, decay: 0.12, sustain: 0, release: 0.08 },
+    volume: -16,
+  }).connect(bus.lpf);
+  fireNoise(splash, 0.15, now);
+
+  // Sonar chirp — short ascending ping
+  const chirp = new Tone.FMSynth({
+    harmonicity: 3, modulationIndex: 2,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.003, decay: 0.1, sustain: 0, release: 0.06 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.003, decay: 0.08, sustain: 0, release: 0.05 },
+    volume: -18,
+  }).connect(bus.lpf);
+  chirp.triggerAttackRelease("C6", 0.12, now + 0.15);
+  chirp.frequency.exponentialRampTo("G6", 0.08, now + 0.17);
+  setTimeout(() => { try { chirp.dispose(); } catch { /* ok */ } }, 3000);
+}
+
+// Collapse: deep rumbling cave-in — low membrane + noise debris + sustained rumble
+async function playCueCollapse() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Initial impact
+  const impact = new Tone.MembraneSynth({
+    pitchDecay: 0.4, octaves: 4,
+    envelope: { attack: 0.003, decay: 1.0, sustain: 0.1, release: 0.8 },
+    volume: -6,
+  }).connect(bus.lpf);
+  fireOnce(impact, "D1", 1.2, now);
+
+  // Rock debris noise
+  const debris = new Tone.NoiseSynth({
+    noise: { type: "brown" },
+    envelope: { attack: 0.05, decay: 1.5, sustain: 0.2, release: 0.6 },
+    volume: -8,
+  }).connect(bus.lpf);
+  fireNoise(debris, 2.0, now + 0.1);
+
+  // Sustained low rumble
+  const rumble = new Tone.FMSynth({
+    harmonicity: 0.5, modulationIndex: 3,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.2, decay: 2.0, sustain: 0.1, release: 0.6 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.3, decay: 1.5, sustain: 0.1, release: 0.4 },
+    volume: -14,
+  }).connect(bus.lpf);
+  fireOnce(rumble, "A0", 2.5, now + 0.2);
+}
+
+// Leviathan: massive infrasonic presence — enormous low pulse + dissonant harmonics + pressure wave
+async function playCueLeviathan() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Enormous infrasonic pulse
+  const pulse = new Tone.FMSynth({
+    harmonicity: 0.25, modulationIndex: 8,
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.5, decay: 2.5, sustain: 0.2, release: 1.2 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.6, decay: 2.0, sustain: 0.3, release: 0.8 },
+    volume: -6,
+  }).connect(bus.lpf);
+  fireOnce(pulse, 18, 3.5, now);
+
+  // Dissonant overtones — tritone interval for dread
+  const dread = new Tone.AMSynth({
+    harmonicity: Math.SQRT2, // tritone
+    oscillator: { type: "sine" },
+    envelope: { attack: 0.3, decay: 2.0, sustain: 0.1, release: 0.8 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.4, decay: 1.5, sustain: 0.1, release: 0.6 },
+    volume: -16,
+  }).connect(bus.lpf);
+  fireOnce(dread, "Eb1", 2.5, now + 0.2);
+
+  // Pressure wave — everything gets quiet then booms
+  const wave = new Tone.MembraneSynth({
+    pitchDecay: 0.8, octaves: 3,
+    envelope: { attack: 0.01, decay: 1.5, sustain: 0.05, release: 1.0 },
+    volume: -10,
+  }).connect(bus.lpf);
+  fireOnce(wave, "B0", 2.0, now + 0.8);
+
+  // Bio-acoustic breath
+  const breath = new Tone.NoiseSynth({
+    noise: { type: "brown" },
+    envelope: { attack: 0.8, decay: 2.0, sustain: 0.15, release: 0.6 },
+    volume: -14,
+  }).connect(bus.lpf);
+  fireNoise(breath, 3.0, now + 0.3);
+}
+
+// Noisemaker torpedo: electronic whirr + static burst
+async function playCueNoisemaker() {
+  const bus = await getEffectsBus();
+  const now = Tone.now();
+
+  // Launch thump (lighter than regular torpedo)
+  const thump = new Tone.MembraneSynth({
+    pitchDecay: 0.1, octaves: 2,
+    envelope: { attack: 0.002, decay: 0.2, sustain: 0, release: 0.15 },
+    volume: -14,
+  }).connect(bus.lpf);
+  fireOnce(thump, "E2", 0.2, now);
+
+  // Electronic warble — the noisemaker activating
+  const warble = new Tone.FMSynth({
+    harmonicity: 5, modulationIndex: 10,
+    oscillator: { type: "square4" },
+    envelope: { attack: 0.03, decay: 0.4, sustain: 0.1, release: 0.2 },
+    modulation: { type: "sine" },
+    modulationEnvelope: { attack: 0.05, decay: 0.3, sustain: 0.05, release: 0.15 },
+    volume: -18,
+  }).connect(bus.lpf);
+  warble.triggerAttackRelease("A3", 0.6, now + 0.1);
+  warble.frequency.linearRampTo("E4", 0.3, now + 0.15);
+  setTimeout(() => { try { warble.dispose(); } catch { /* ok */ } }, 4000);
+
+  // Static burst — the noise cloud
+  const burst = new Tone.NoiseSynth({
+    noise: { type: "white" },
+    envelope: { attack: 0.08, decay: 0.5, sustain: 0.15, release: 0.3 },
+    volume: -12,
+  }).connect(bus.lpf);
+  fireNoise(burst, 0.8, now + 0.3);
+}
+
 // ─── Shepard tone (descending ladder) ─────────────────────────────────────────
 //
 // N=7 sine oscillators spaced evenly across LOG_RANGE octaves.  Each
@@ -759,7 +995,7 @@ function buildAmbientLayers(ctx: AudioContext, master: GainNode, pink: AudioBuff
 
 const SMOOTH = 1.5; // default setTargetAtTime time-constant (seconds)
 
-const DEFAULT_INTENSITY: EnvironmentIntensity = { total: 0, crush: 0, proximity: 0, pursuit: 0, tier: "calm", nearestDist: Infinity, nearestType: "", pursuers: 0 };
+const DEFAULT_INTENSITY: EnvironmentIntensity = { total: 0, crush: 0, proximity: 0, pursuit: 0, tier: "calm", nearestDist: Infinity, nearestType: "", pursuers: 0, highTension: false, bottomSitting: false, passiveSonar: false, barnacleAttached: false, inVent: false };
 
 function updateAmbientLayers(layers: AmbientLayers, state: GameState, ctx: AudioContext, corruption = 0, intensity: EnvironmentIntensity = DEFAULT_INTENSITY) {
   const now = ctx.currentTime;
@@ -854,6 +1090,44 @@ function updateAmbientLayers(layers: AmbientLayers, state: GameState, ctx: Audio
   layers.abyssGain.gain.setTargetAtTime(abyssVol, now, SMOOTH);
   layers.abyssLfoGain.gain.setTargetAtTime(isDeepEnough ? 4 : 0, now, SMOOTH);
   layers.abyssLfo.frequency.setTargetAtTime(0.08 + corruption * 0.001, now, SMOOTH);
+
+  // High tension: boost all stress-related layers
+  if (intensity.highTension) {
+    // Tension string intensifies
+    layers.tensionGain.gain.setTargetAtTime(Math.max(stressNorm, 0.6) * 0.040, now, SMOOTH * 0.3);
+    layers.tensionVibGain.gain.setTargetAtTime(Math.max(stressNorm, 0.6) * 25, now, SMOOTH * 0.3);
+    // Shepard accelerates
+    layers.shepard.descentRate += 0.08;
+    layers.shepard.masterVol = Math.max(layers.shepard.masterVol, 0.016);
+    // Engine sounds strained
+    layers.engGain.gain.setTargetAtTime(Math.max(engParams.vol, 0.040), now, SMOOTH * 0.4);
+  }
+
+  // Bottom sitting: near silence — only deep hum and faint water noise
+  if (intensity.bottomSitting) {
+    layers.engGain.gain.setTargetAtTime(0.002, now, SMOOTH * 0.5);
+    layers.noiseGain.gain.setTargetAtTime(noiseParams.vol * 0.3, now, SMOOTH);
+  }
+
+  // Passive sonar: engine quieter, water noise slightly boosted (listening mode)
+  if (intensity.passiveSonar) {
+    layers.engGain.gain.setTargetAtTime(engParams.vol * 0.5, now, SMOOTH);
+    layers.noiseGain.gain.setTargetAtTime(noiseParams.vol * 1.3, now, SMOOTH);
+  }
+
+  // Barnacle attached: subtle crackling/scraping undertone via noise boost
+  if (intensity.barnacleAttached) {
+    layers.noiseFilter.frequency.setTargetAtTime(Math.max(noiseParams.freq, 400), now, SMOOTH);
+    layers.noiseGain.gain.setTargetAtTime(noiseParams.vol * 1.5, now, SMOOTH * 0.5);
+  }
+
+  // In thermal vent: hissing noise, deeper hum
+  if (intensity.inVent) {
+    layers.noiseFilter.frequency.setTargetAtTime(Math.max(noiseParams.freq, 500), now, SMOOTH * 0.5);
+    layers.noiseGain.gain.setTargetAtTime(noiseParams.vol * 1.8, now, SMOOTH * 0.5);
+    layers.deepOsc.frequency.setTargetAtTime(48, now, SMOOTH);
+    layers.deepGain.gain.setTargetAtTime(0.022, now, SMOOTH);
+  }
 
   // L10: Eldritch proximity — thinning noise when eldritch contacts are near
   const eldritchContact = state.contacts.find(c =>
@@ -1006,6 +1280,13 @@ export function useAudioEngine(muted: boolean, state: GameState | null, corrupti
       case "ballast":          void playCueBallast(); break;
       case "warning":          void playCueWarning(); break;
       case "torpedo-incoming":  void playCueTorpedoIncoming(); break;
+      case "emergency-blow":   void playCueEmergencyBlow(); break;
+      case "knuckle":          void playCueKnuckle(); break;
+      case "barnacle":         void playCueBarnacle(); break;
+      case "sonobuoy":         void playCueSonobuoy(); break;
+      case "collapse":         void playCueCollapse(); break;
+      case "leviathan":        void playCueLeviathan(); break;
+      case "noisemaker":       void playCueNoisemaker(); break;
     }
   };
 
