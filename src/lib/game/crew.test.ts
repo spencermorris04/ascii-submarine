@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   createCrewMember,
+  createCrewRoster,
   generateStartingCrew,
   generateRecruitPool,
   recruitCost,
@@ -29,14 +30,8 @@ function createRng(seed: number) {
 
 function stateWithCrew(members: CrewMember[]): GameState {
   const state = createInitialState(42);
-  state.crewRoster = {
-    members,
-    activeDilemma: null,
-    lastEventTick: -100,
-    commsLog: [],
-    activeConvoCrewId: null,
-  };
-  state.stationEfficiency = computeStationEfficiency(members);
+  state.crewRoster = createCrewRoster(members);
+  state.stationEfficiency = computeStationEfficiency(state.crewRoster);
   return state;
 }
 
@@ -60,9 +55,9 @@ describe("crew creation", () => {
     expect(crew).toHaveLength(5);
     const names = crew.map((m) => m.name);
     expect(new Set(names).size).toBe(5);
-    // Each should have a station assigned
+    // Four core stations start hot; one crew member stays off watch for rotation/support
     const stations = crew.map((m) => m.station).filter(Boolean);
-    expect(stations).toHaveLength(5);
+    expect(stations).toHaveLength(4);
   });
 
   it("generates recruit pool", () => {
@@ -139,10 +134,10 @@ describe("condition derivation", () => {
 describe("station efficiency", () => {
   it("returns low efficiency for unstaffed stations", () => {
     const eff = computeStationEfficiency([]);
-    expect(eff.sonar).toBe(0.6);
-    expect(eff.weapons).toBe(0.5);
-    expect(eff.helm).toBe(0.5);
-    expect(eff.reactor).toBe(0.6);
+    expect(eff.sonar).toBe(0.45);
+    expect(eff.weapons).toBe(0.35);
+    expect(eff.helm).toBe(0.38);
+    expect(eff.reactor).toBe(0.45);
     expect(eff.sickbay).toBe(0);
   });
 
@@ -160,7 +155,7 @@ describe("station efficiency", () => {
     const rng = createRng(1);
     const member = createCrewMember(rng, { station: "sonar", skill: 80, alive: false });
     const eff = computeStationEfficiency([member]);
-    expect(eff.sonar).toBe(0.6); // unstaffed
+    expect(eff.sonar).toBe(0.45); // unstaffed
   });
 });
 
@@ -256,7 +251,7 @@ describe("crew stress", () => {
   it("returns moderate stress for default crew", () => {
     const rng = createRng(1);
     const crew = generateStartingCrew(rng);
-    const roster: CrewRoster = { members: crew, activeDilemma: null, lastEventTick: -100, commsLog: [], activeConvoCrewId: null };
+    const roster: CrewRoster = createCrewRoster(crew);
     const stress = deriveCrewStress(roster);
     // Default: fatigue=0, morale=70, injury=0 → stress = 0*0.3 + 30*0.5 + 0*0.2 = 15
     expect(stress).toBeGreaterThanOrEqual(0);
@@ -266,7 +261,7 @@ describe("crew stress", () => {
   it("returns high stress for exhausted low-morale crew", () => {
     const rng = createRng(1);
     const member = createCrewMember(rng, { fatigue: 90, morale: 10 });
-    const roster: CrewRoster = { members: [member], activeDilemma: null, lastEventTick: -100, commsLog: [], activeConvoCrewId: null };
+    const roster: CrewRoster = createCrewRoster([member]);
     const stress = deriveCrewStress(roster);
     // 90*0.3 + 90*0.5 + 0*0.2 = 27+45 = 72
     expect(stress).toBeGreaterThan(60);
@@ -279,7 +274,7 @@ describe("crew reassignment", () => {
   it("moves crew to a new station", () => {
     const rng = createRng(1);
     const member = createCrewMember(rng, { id: "test-1", station: "sonar" });
-    const roster: CrewRoster = { members: [member], activeDilemma: null, lastEventTick: -100, commsLog: [], activeConvoCrewId: null };
+    const roster: CrewRoster = createCrewRoster([member]);
     const updated = reassignCrew(roster, "test-1", "helm");
     expect(updated.members[0].station).toBe("helm");
   });
@@ -288,7 +283,7 @@ describe("crew reassignment", () => {
     const rng = createRng(1);
     const a = createCrewMember(rng, { id: "a", station: "sonar" });
     const b = createCrewMember(rng, { id: "b", station: "helm" });
-    const roster: CrewRoster = { members: [a, b], activeDilemma: null, lastEventTick: -100, commsLog: [], activeConvoCrewId: null };
+    const roster: CrewRoster = createCrewRoster([a, b]);
     const updated = reassignCrew(roster, "b", "sonar");
     expect(updated.members.find((m) => m.id === "a")!.station).toBeNull();
     expect(updated.members.find((m) => m.id === "b")!.station).toBe("sonar");
@@ -301,11 +296,11 @@ describe("crew status summary", () => {
   it("returns summary lines for crew", () => {
     const rng = createRng(1);
     const crew = generateStartingCrew(rng);
-    const roster: CrewRoster = { members: crew, activeDilemma: null, lastEventTick: -100, commsLog: [], activeConvoCrewId: null };
+    const roster: CrewRoster = createCrewRoster(crew);
     const lines = crewStatusSummary(roster);
     expect(lines.length).toBe(5);
     lines.forEach((line) => {
-      expect(line).toContain("sk:");
+      expect(line).toContain("rd:");
     });
   });
 });
@@ -323,7 +318,7 @@ describe("crew events", () => {
     checkCrewEvents(state, createRng(42));
 
     expect(state.crewRoster.activeDilemma).not.toBeNull();
-    expect(state.crewRoster.activeDilemma!.id).toBe("exhaustion-breakdown");
+    expect(state.crewRoster.activeDilemma!.id).toBe("watch-collapse");
   });
 
   it("resolves dilemma and clears it", () => {
@@ -366,8 +361,8 @@ describe("engine crew integration", () => {
     const rng = createRng(1);
     const member = createCrewMember(rng, { id: "test-1", station: "sonar", name: "Test" });
     const state = createInitialState(42);
-    state.crewRoster = { members: [member], activeDilemma: null, lastEventTick: -100, commsLog: [], activeConvoCrewId: null };
-    state.stationEfficiency = computeStationEfficiency([member]);
+    state.crewRoster = createCrewRoster([member]);
+    state.stationEfficiency = computeStationEfficiency(state.crewRoster);
 
     const next = gameReducer(state, { type: "REASSIGN_CREW", crewId: "test-1", station: "helm" });
     expect(next.crewRoster.members[0].station).toBe("helm");
@@ -377,8 +372,8 @@ describe("engine crew integration", () => {
     const rng = createRng(1);
     const member = createCrewMember(rng, { station: "sonar", fatigue: 10 });
     const state = createInitialState(42);
-    state.crewRoster = { members: [member], activeDilemma: null, lastEventTick: -100, commsLog: [], activeConvoCrewId: null };
-    state.stationEfficiency = computeStationEfficiency([member]);
+    state.crewRoster = createCrewRoster([member]);
+    state.stationEfficiency = computeStationEfficiency(state.crewRoster);
 
     const next = gameReducer(state, { type: "TICK" });
     expect(next.crewRoster.members[0].fatigue).toBeGreaterThan(10);
