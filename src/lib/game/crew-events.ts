@@ -1,72 +1,71 @@
 import type {
+  CrewCommsOption,
   CrewDilemma,
   CrewDilemmaEffect,
   CrewMember,
   GameState,
 } from "./types";
-import { deriveCondition, computeStationEfficiency } from "./crew";
+import {
+  computeStationEfficiency,
+  deriveCondition,
+  getStationReadiness,
+  refreshCrewRoster,
+  STATIONS,
+  STATION_LABELS,
+} from "./crew";
 
-// ─── Event check interval ────────────────────────────────────────────────────
-
-const EVENT_COOLDOWN = 40; // ticks between event checks (~11 seconds)
+const EVENT_COOLDOWN = 32;
 
 type Rng = () => number;
 
-// ─── Event generators ────────────────────────────────────────────────────────
-
 interface EventTemplate {
   id: string;
-  /** Return a dilemma if conditions met, null otherwise */
   check: (state: GameState, rng: Rng) => CrewDilemma | null;
 }
 
 const EVENTS: EventTemplate[] = [
-  // ── Exhaustion breakdown ──
   {
-    id: "exhaustion-breakdown",
+    id: "station-overload",
     check: (state, rng) => {
-      const exhausted = state.crewRoster.members.find(
-        (m) => m.alive && m.fatigue > 85 && m.station !== null,
-      );
-      if (!exhausted) return null;
-      const station = exhausted.station!;
+      void rng;
+      const roster = refreshCrewRoster(state.crewRoster);
+      const overloaded = STATIONS
+        .map((station) => ({
+          station,
+          pressure: roster.stationStatus[station].pressure,
+          operator: roster.members.find((member) => member.alive && member.station === station) ?? null,
+        }))
+        .filter((entry) => entry.operator && entry.pressure > 76)
+        .sort((left, right) => right.pressure - left.pressure)[0];
+
+      if (!overloaded || !overloaded.operator) return null;
 
       return {
-        id: "exhaustion-breakdown",
-        crewId: exhausted.id,
-        text: `${exhausted.name} hasn't slept since deployment. Making mistakes at ${station.toUpperCase()}. The others are watching.`,
+        id: "station-overload",
+        crewId: overloaded.operator.id,
+        text: `${overloaded.operator.name} reports ${STATION_LABELS[overloaded.station]} is redlining. Orders are piling up faster than the watch can clear them.`,
         tick: state.tick,
-        urgent: false,
+        urgent: true,
         options: [
           {
-            label: "Force rest",
+            label: "Pull them off and cool the station",
             effect: {
               type: "COMPOSITE",
               effects: [
-                { type: "REASSIGN_CREW", crewId: exhausted.id, station: null },
-                { type: "MODIFY_GLOBAL", stress: 5 },
+                { type: "REASSIGN_CREW", crewId: overloaded.operator.id, station: null },
+                { type: "MODIFY_STATION", station: overloaded.station, pressure: -28, readiness: 10 },
+                { type: "MODIFY_GLOBAL", commandHeat: -10 },
               ],
             },
           },
           {
-            label: "Push through",
-            effect: rng() < 0.1
-              ? {
-                  type: "COMPOSITE",
-                  effects: [
-                    { type: "MODIFY_CREW", crewId: exhausted.id, injury: 25 },
-                    { type: "MODIFY_CREW", crewId: exhausted.id, morale: -15 },
-                  ],
-                }
-              : { type: "MODIFY_CREW", crewId: exhausted.id, morale: -10 },
-          },
-          {
-            label: "Amphetamines",
+            label: "Keep the watch hot",
             effect: {
               type: "COMPOSITE",
               effects: [
-                { type: "MODIFY_CREW", crewId: exhausted.id, fatigue: -30 },
-                { type: "MODIFY_GLOBAL", stress: 3 },
+                { type: "MODIFY_CREW", crewId: overloaded.operator.id, fatigue: 12, morale: -8 },
+                { type: "MODIFY_STATION", station: overloaded.station, pressure: 10, readiness: -10 },
+                { type: "MODIFY_GLOBAL", commandHeat: 8 },
               ],
             },
           },
@@ -74,244 +73,130 @@ const EVENTS: EventTemplate[] = [
       };
     },
   },
+  {
+    id: "damage-control-backlog",
+    check: (state, rng) => {
+      void rng;
+      const roster = refreshCrewRoster(state.crewRoster);
+      if (roster.damageControl < 30) return null;
 
-  // ── Corruption whispers ──
+      const support = roster.members.find((member) => member.alive && member.station === "sickbay");
+      const fallback = roster.members.find((member) => member.alive) ?? null;
+      const crew = support ?? fallback;
+      if (!crew) return null;
+
+      return {
+        id: "damage-control-backlog",
+        crewId: crew.id,
+        text: `Support reports unresolved flooding and cable fires. Damage control backlog is slowing the boat.`,
+        tick: state.tick,
+        urgent: true,
+        options: [
+          {
+            label: "Man support and stabilize",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "REASSIGN_CREW", crewId: crew.id, station: "sickbay" },
+                { type: "MODIFY_GLOBAL", damageControl: -18, commandHeat: -6 },
+                { type: "MODIFY_STATION", station: "sickbay", pressure: -12, readiness: 12 },
+              ],
+            },
+          },
+          {
+            label: "Ignore it and stay on mission",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "MODIFY_GLOBAL", damageControl: 12, stress: 5, commandHeat: 8 },
+                { type: "MODIFY_STATION", station: "reactor", pressure: 10, readiness: -6 },
+              ],
+            },
+          },
+        ],
+      };
+    },
+  },
+  {
+    id: "watch-collapse",
+    check: (state, rng) => {
+      void rng;
+      const roster = refreshCrewRoster(state.crewRoster);
+      const exhausted = roster.members.find(
+        (member) => member.alive && member.station !== null && member.fatigue > 78,
+      );
+      if (!exhausted) return null;
+
+      return {
+        id: "watch-collapse",
+        crewId: exhausted.id,
+        text: `${exhausted.name} admits they are losing the plot on ${STATION_LABELS[exhausted.station!]}. Another hard order may break them.`,
+        tick: state.tick,
+        urgent: false,
+        options: [
+          {
+            label: "Relieve them now",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "REASSIGN_CREW", crewId: exhausted.id, station: null },
+                { type: "MODIFY_CREW", crewId: exhausted.id, morale: 6, fatigue: -12 },
+                { type: "MODIFY_GLOBAL", commandHeat: -5 },
+              ],
+            },
+          },
+          {
+            label: "They hold the watch",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "MODIFY_CREW", crewId: exhausted.id, fatigue: 10, morale: -10 },
+                { type: "MODIFY_STATION", station: exhausted.station!, pressure: 12, readiness: -8 },
+              ],
+            },
+          },
+        ],
+      };
+    },
+  },
   {
     id: "corruption-whispers",
     check: (state, rng) => {
       void rng;
       const target = state.crewRoster.members.find(
-        (m) =>
-          m.alive &&
-          m.corruptionExposure > m.corruptionThreshold * 0.7 &&
-          deriveCondition(m) !== "corrupted",
+        (member) =>
+          member.alive &&
+          member.corruptionExposure > member.corruptionThreshold * 0.72 &&
+          deriveCondition(member) !== "corrupted",
       );
       if (!target || state.corruption < 20) return null;
 
       return {
         id: "corruption-whispers",
         crewId: target.id,
-        text: `${target.name} is talking to someone who isn't there. The others can hear them whispering.`,
+        text: `${target.name} says the hull is answering back. The watch can hear them whispering to the dark between pings.`,
         tick: state.tick,
         urgent: true,
         options: [
           {
-            label: "Sedate",
+            label: "Pull them from the watch",
             effect: {
               type: "COMPOSITE",
               effects: [
                 { type: "REASSIGN_CREW", crewId: target.id, station: null },
-                { type: "MODIFY_CREW", crewId: target.id, fatigue: 20 },
+                { type: "MODIFY_CREW", crewId: target.id, fatigue: 14, corruptionExposure: -4 },
+                { type: "MODIFY_GLOBAL", commandHeat: -4 },
               ],
             },
           },
           {
-            label: "Ignore it",
+            label: "Make them keep talking",
             effect: {
               type: "COMPOSITE",
               effects: [
-                { type: "MODIFY_CREW", crewId: target.id, corruptionExposure: 8 },
-                { type: "MODIFY_GLOBAL", stress: 5 },
+                { type: "MODIFY_CREW", crewId: target.id, corruptionExposure: 8, morale: -6 },
+                { type: "MODIFY_GLOBAL", stress: 4, commandHeat: 5 },
               ],
-            },
-          },
-          {
-            label: "Listen",
-            effect: {
-              type: "COMPOSITE",
-              effects: [
-                { type: "MODIFY_CREW", crewId: target.id, corruptionExposure: 3 },
-                { type: "MODIFY_GLOBAL", stress: 2 },
-              ],
-            },
-          },
-        ],
-      };
-    },
-  },
-
-  // ── Panic at depth ──
-  {
-    id: "panic-at-depth",
-    check: (state, rng) => {
-      void rng;
-      if (state.player.depth !== "abyss") return null;
-      const panicked = state.crewRoster.members.find(
-        (m) => m.alive && m.morale < 20 && m.trait !== "deep-diver" && m.trait !== "loner",
-      );
-      if (!panicked) return null;
-
-      return {
-        id: "panic-at-depth",
-        crewId: panicked.id,
-        text: `${panicked.name} is demanding we surface. They've locked themselves in the forward compartment.`,
-        tick: state.tick,
-        urgent: true,
-        options: [
-          {
-            label: "Order compliance",
-            effect: {
-              type: "COMPOSITE",
-              effects: [
-                { type: "MODIFY_CREW", crewId: panicked.id, morale: -10 },
-                { type: "MODIFY_GLOBAL", noise: 5 },
-              ],
-            },
-          },
-          {
-            label: "Talk them down",
-            effect: {
-              type: "MODIFY_CREW",
-              crewId: panicked.id,
-              morale: 15,
-              fatigue: 10,
-            },
-          },
-          {
-            label: "Sedate",
-            effect: {
-              type: "COMPOSITE",
-              effects: [
-                { type: "REASSIGN_CREW", crewId: panicked.id, station: null },
-                { type: "MODIFY_CREW", crewId: panicked.id, fatigue: 25 },
-              ],
-            },
-          },
-        ],
-      };
-    },
-  },
-
-  // ── Heroic action ──
-  {
-    id: "heroic-action",
-    check: (state, rng) => {
-      void rng;
-      if (state.player.hull >= 25) return null;
-      const hero = state.crewRoster.members.find(
-        (m) => m.alive && m.morale > 70 && m.injury === 0,
-      );
-      if (!hero) return null;
-
-      return {
-        id: "heroic-action",
-        crewId: hero.id,
-        text: `${hero.name} is volunteering to manually seal the hull breach. It's dangerous.`,
-        tick: state.tick,
-        urgent: false,
-        options: [
-          {
-            label: "Allow it",
-            effect: {
-              type: "COMPOSITE",
-              effects: [
-                { type: "MODIFY_GLOBAL", hull: 10 },
-                { type: "MODIFY_CREW", crewId: hero.id, injury: 35 },
-                { type: "MODIFY_CREW", crewId: hero.id, morale: 10 },
-              ],
-            },
-          },
-          {
-            label: "Deny — too risky",
-            effect: { type: "MODIFY_CREW", crewId: hero.id, morale: 5 },
-          },
-        ],
-      };
-    },
-  },
-
-  // ── Argument ──
-  {
-    id: "crew-argument",
-    check: (state, rng) => {
-      void rng;
-      const lowMorale = state.crewRoster.members.filter(
-        (m) => m.alive && m.morale < 40 && m.trait !== "loner",
-      );
-      if (lowMorale.length < 2) return null;
-
-      const a = lowMorale[0];
-      const b = lowMorale[1];
-
-      return {
-        id: "crew-argument",
-        crewId: a.id,
-        text: `An argument in the forward compartment. ${a.name} and ${b.name} are at each other's throats.`,
-        tick: state.tick,
-        urgent: false,
-        options: [
-          {
-            label: `Side with ${a.name}`,
-            effect: {
-              type: "COMPOSITE",
-              effects: [
-                { type: "MODIFY_CREW", crewId: a.id, morale: 15 },
-                { type: "MODIFY_CREW", crewId: b.id, morale: -20 },
-              ],
-            },
-          },
-          {
-            label: `Side with ${b.name}`,
-            effect: {
-              type: "COMPOSITE",
-              effects: [
-                { type: "MODIFY_CREW", crewId: b.id, morale: 15 },
-                { type: "MODIFY_CREW", crewId: a.id, morale: -20 },
-              ],
-            },
-          },
-          {
-            label: "Order silence",
-            effect: {
-              type: "COMPOSITE",
-              effects: [
-                { type: "MODIFY_CREW", crewId: a.id, morale: -5 },
-                { type: "MODIFY_CREW", crewId: b.id, morale: -5 },
-                { type: "MODIFY_GLOBAL", noise: -3 },
-              ],
-            },
-          },
-        ],
-      };
-    },
-  },
-
-  // ── Critical injury — crew member may die ──
-  {
-    id: "critical-condition",
-    check: (state, rng) => {
-      void rng;
-      const critical = state.crewRoster.members.find(
-        (m) => m.alive && m.injury > 80 && m.station !== "sickbay",
-      );
-      if (!critical) return null;
-
-      const hasMedic = state.crewRoster.members.some(
-        (m) => m.alive && m.station === "sickbay" && m.role === "medic",
-      );
-
-      return {
-        id: "critical-condition",
-        crewId: critical.id,
-        text: `${critical.name} is in critical condition.${hasMedic ? " The medic can help, but they need to be in sickbay." : " Without a medic, prospects are grim."}`,
-        tick: state.tick,
-        urgent: true,
-        options: [
-          {
-            label: "Move to sickbay",
-            effect: {
-              type: "REASSIGN_CREW",
-              crewId: critical.id,
-              station: "sickbay",
-            },
-          },
-          {
-            label: "Keep at station",
-            effect: {
-              type: "MODIFY_CREW",
-              crewId: critical.id,
-              morale: -10,
-              injury: 5,
             },
           },
         ],
@@ -320,176 +205,168 @@ const EVENTS: EventTemplate[] = [
   },
 ];
 
-// ─── Main event check (called from TICK handler) ────────────────────────────
-
 export function checkCrewEvents(state: GameState, rng: Rng): void {
-  const roster = state.crewRoster;
+  const roster = refreshCrewRoster(state.crewRoster);
   if (roster.members.length === 0) return;
-  if (roster.activeDilemma !== null) return; // one at a time
+  if (roster.activeDilemma) return;
   if (state.tick - roster.lastEventTick < EVENT_COOLDOWN) return;
 
-  // Shuffle event order using rng for variety
   const shuffled = [...EVENTS].sort(() => rng() - 0.5);
-
   for (const event of shuffled) {
     const dilemma = event.check(state, rng);
-    if (dilemma) {
-      roster.activeDilemma = dilemma;
-      roster.lastEventTick = state.tick;
-      return;
-    }
+    if (!dilemma) continue;
+    roster.activeDilemma = dilemma;
+    roster.lastEventTick = state.tick;
+    return;
   }
 }
-
-// ─── Dilemma resolution ─────────────────────────────────────────────────────
 
 export function resolveDilemma(state: GameState, optionIndex: number): void {
   const dilemma = state.crewRoster.activeDilemma;
   if (!dilemma) return;
   if (optionIndex < 0 || optionIndex >= dilemma.options.length) return;
 
-  const effect = dilemma.options[optionIndex].effect;
-  applyEffect(state, effect);
+  applyEffect(state, dilemma.options[optionIndex].effect);
   state.crewRoster.activeDilemma = null;
 }
 
 function applyEffect(state: GameState, effect: CrewDilemmaEffect): void {
   switch (effect.type) {
     case "MODIFY_CREW": {
-      const member = state.crewRoster.members.find((m) => m.id === effect.crewId);
+      const member = state.crewRoster.members.find((entry) => entry.id === effect.crewId);
       if (!member || !member.alive) return;
       if (effect.fatigue !== undefined) member.fatigue = clamp(member.fatigue + effect.fatigue, 0, 100);
       if (effect.morale !== undefined) member.morale = clamp(member.morale + effect.morale, 0, 100);
       if (effect.injury !== undefined) member.injury = clamp(member.injury + effect.injury, 0, 100);
-      if (effect.corruptionExposure !== undefined)
+      if (effect.corruptionExposure !== undefined) {
         member.corruptionExposure = clamp(member.corruptionExposure + effect.corruptionExposure, 0, 100);
+      }
+      refreshCrewRoster(state.crewRoster);
+      state.stationEfficiency = computeStationEfficiency(state.crewRoster);
       return;
     }
     case "KILL_CREW": {
-      const member = state.crewRoster.members.find((m) => m.id === effect.crewId);
+      const member = state.crewRoster.members.find((entry) => entry.id === effect.crewId);
       if (member) {
         member.alive = false;
         member.station = null;
       }
+      refreshCrewRoster(state.crewRoster);
+      state.stationEfficiency = computeStationEfficiency(state.crewRoster);
       return;
     }
     case "MODIFY_GLOBAL": {
       if (effect.stress !== undefined) state.player.stress = clamp(state.player.stress + effect.stress, 0, 100);
       if (effect.noise !== undefined) state.player.noise = clamp(state.player.noise + effect.noise, 0, 100);
       if (effect.hull !== undefined) state.player.hull = clamp(state.player.hull + effect.hull, 0, 100);
+      if (effect.damageControl !== undefined) {
+        state.crewRoster.damageControl = clamp(state.crewRoster.damageControl + effect.damageControl, 0, 100);
+      }
+      if (effect.commandHeat !== undefined) {
+        state.crewRoster.commandHeat = clamp(state.crewRoster.commandHeat + effect.commandHeat, 0, 100);
+      }
+      refreshCrewRoster(state.crewRoster);
+      return;
+    }
+    case "MODIFY_STATION": {
+      const status = state.crewRoster.stationStatus[effect.station];
+      if (!status) return;
+      if (effect.pressure !== undefined) {
+        status.pressure = clamp(status.pressure + effect.pressure, 0, 100);
+      }
+      if (effect.readiness !== undefined) {
+        status.pressure = clamp(status.pressure - effect.readiness, 0, 100);
+      }
+      refreshCrewRoster(state.crewRoster);
+      state.stationEfficiency = computeStationEfficiency(state.crewRoster);
       return;
     }
     case "REASSIGN_CREW": {
-      const member = state.crewRoster.members.find((m) => m.id === effect.crewId);
-      if (member && member.alive) {
-        // Unassign anyone currently at this station
-        if (effect.station !== null) {
-          for (const m of state.crewRoster.members) {
-            if (m.station === effect.station && m.id !== effect.crewId) {
-              m.station = null;
-            }
+      const member = state.crewRoster.members.find((entry) => entry.id === effect.crewId);
+      if (!member || !member.alive) return;
+      if (effect.station !== null) {
+        for (const other of state.crewRoster.members) {
+          if (other.station === effect.station && other.id !== effect.crewId) {
+            other.station = null;
           }
         }
-        member.station = effect.station;
-        if (effect.station !== null) member.ticksSinceRest = 0;
       }
+      member.station = effect.station;
+      member.ticksSinceRest = 0;
+      refreshCrewRoster(state.crewRoster);
+      state.stationEfficiency = computeStationEfficiency(state.crewRoster);
       return;
     }
     case "COMPOSITE": {
-      for (const sub of effect.effects) {
-        applyEffect(state, sub);
+      for (const child of effect.effects) {
+        applyEffect(state, child);
       }
       return;
     }
   }
 }
 
-// ─── Branching crew conversations ────────────────────────────────────────────
-
-import type { CrewCommsOption } from "./types";
-
 let commsIdCounter = 0;
+
 function commsId(): string {
-  return `comms-${++commsIdCounter}`;
+  commsIdCounter += 1;
+  return `comms-${commsIdCounter}`;
 }
 
-/** Start a conversation with a crew member. Returns initial greeting + options. */
 export function startCrewConversation(state: GameState, crewId: string): void {
-  const member = state.crewRoster.members.find((m) => m.id === crewId);
+  const member = state.crewRoster.members.find((entry) => entry.id === crewId);
   if (!member || !member.alive) return;
 
   state.crewRoster.activeConvoCrewId = crewId;
-  const condition = deriveCondition(member);
+  pushComms(state, "crew", getGreeting(state, member), member.name);
 
-  // Opening line depends on condition
-  const greeting = getGreeting(member, condition);
-  pushComms(state, "crew", greeting, member.name);
-
-  // Generate context-sensitive options
-  const options = generateConversationOptions(member);
-  if (options.length > 0) {
-    // Attach options to the last comms entry
-    const last = state.crewRoster.commsLog[state.crewRoster.commsLog.length - 1];
-    if (last) last.options = options;
-  }
+  const options = generateConversationOptions(state, member);
+  const last = state.crewRoster.commsLog[state.crewRoster.commsLog.length - 1];
+  if (last) last.options = options;
 }
 
-/** Handle player choosing a conversation option */
 export function respondToCrewConversation(state: GameState, optionIndex: number): void {
-  const log = state.crewRoster.commsLog;
-  const last = log[log.length - 1];
+  const last = state.crewRoster.commsLog[state.crewRoster.commsLog.length - 1];
   if (!last?.options || optionIndex < 0 || optionIndex >= last.options.length) return;
 
   const option = last.options[optionIndex];
-  // Clear options from the entry (already chosen)
   last.options = undefined;
 
-  // Push captain's response
   pushComms(state, "captain", option.responseText);
-
-  // Apply effect
   applyEffect(state, option.effect);
 
-  // If there's a follow-up, generate it
-  if (option.followUpId) {
-    const crewId = state.crewRoster.activeConvoCrewId;
-    const member = crewId ? state.crewRoster.members.find((m) => m.id === crewId) : null;
-    if (member && member.alive) {
-      const followUp = getFollowUp(option.followUpId, member);
-      if (followUp) {
-        pushComms(state, "crew", followUp.text, member.name);
-        if (followUp.options && followUp.options.length > 0) {
-          const lastEntry = state.crewRoster.commsLog[state.crewRoster.commsLog.length - 1];
-          if (lastEntry) lastEntry.options = followUp.options;
-        }
-      }
-    }
-  }
+  if (!option.followUpId) return;
+  const crewId = state.crewRoster.activeConvoCrewId;
+  const member = crewId
+    ? state.crewRoster.members.find((entry) => entry.id === crewId)
+    : null;
+  if (!member || !member.alive) return;
 
-  // Recalc efficiency
-  state.stationEfficiency = computeStationEfficiency(state.crewRoster.members);
+  const followUp = getFollowUp(state, option.followUpId, member);
+  if (!followUp) return;
+  pushComms(state, "crew", followUp.text, member.name);
+  const lastEntry = state.crewRoster.commsLog[state.crewRoster.commsLog.length - 1];
+  if (lastEntry && followUp.options?.length) {
+    lastEntry.options = followUp.options;
+  }
 }
 
-/** Resolve active dilemma through the comms panel */
 export function resolveDilemmaViaComms(state: GameState, optionIndex: number): void {
   const dilemma = state.crewRoster.activeDilemma;
-  if (!dilemma) return;
-  if (optionIndex < 0 || optionIndex >= dilemma.options.length) return;
+  if (!dilemma || optionIndex < 0 || optionIndex >= dilemma.options.length) return;
 
   const option = dilemma.options[optionIndex];
-
-  // Log the exchange
   pushComms(state, "captain", option.label);
   applyEffect(state, option.effect);
   state.crewRoster.activeDilemma = null;
 
-  // Acknowledgement from crew/ORPHEUS
-  const member = state.crewRoster.members.find((m) => m.id === dilemma.crewId);
-  const ackName = member?.alive ? member.name : "ORPHEUS";
-  const ackSpeaker = member?.alive ? "crew" as const : "orpheus" as const;
-  pushComms(state, ackSpeaker, "Understood, Captain.", ackName);
-
-  state.stationEfficiency = computeStationEfficiency(state.crewRoster.members);
+  const member = state.crewRoster.members.find((entry) => entry.id === dilemma.crewId);
+  pushComms(
+    state,
+    member?.alive ? "crew" : "orpheus",
+    member?.alive ? "Understood, Captain." : "Acknowledged.",
+    member?.alive ? member.name : "ORPHEUS",
+  );
 }
 
 function pushComms(
@@ -505,118 +382,87 @@ function pushComms(
     text,
     tick: state.tick,
   });
-  // Keep log bounded
   if (state.crewRoster.commsLog.length > 50) {
     state.crewRoster.commsLog = state.crewRoster.commsLog.slice(-40);
   }
 }
 
-// ─── Greeting generation ─────────────────────────────────────────────────────
+function getGreeting(state: GameState, member: CrewMember): string {
+  const condition = deriveCondition(member);
+  if (condition === "critical") return "Captain... I can still hear you. Barely.";
+  if (condition === "exhausted") return "Captain, I need you to know this watch is slipping.";
+  if (condition === "shaken") return "Captain. Say what you need and say it plain.";
+  if (condition === "corrupted") return "Captain. The hull is talking, but I can still follow your voice.";
 
-function getGreeting(member: CrewMember, condition: string): string {
-  if (condition === "exhausted") return "Captain... I'm running on fumes here. What do you need?";
-  if (condition === "critical") return "I'm... still here, Captain. Barely.";
-  if (condition === "shaken") return "Captain. I don't know how much more of this I can take.";
-  if (condition === "corrupted") return "The sounds won't stop, Captain. But I'm listening. To you.";
-  if (condition === "injured") return "Patched up as best I can. What's the order?";
-  if (condition === "fatigued") return "Tired, but I'm holding. What do you need, Captain?";
-  if (member.morale > 80) return "Ready and steady, Captain. What's on your mind?";
-  if (member.morale > 50) return "Standing by. What do you need?";
-  return "Captain. Reporting.";
+  if (member.station) {
+    const ready = Math.round(getStationReadiness(state.crewRoster, member.station));
+    return `${STATION_LABELS[member.station]} watch here. Readiness ${ready}.`;
+  }
+
+  return "Off watch and listening, Captain.";
 }
 
-// ─── Conversation options ────────────────────────────────────────────────────
+function generateConversationOptions(
+  state: GameState,
+  member: CrewMember,
+): CrewCommsOption[] {
+  const options: CrewCommsOption[] = [
+    {
+      label: "Report your station",
+      responseText: "Report your station.",
+      effect: { type: "MODIFY_CREW", crewId: member.id, morale: 2 },
+      followUpId: "station-report",
+    },
+    {
+      label: "How close are you to breaking?",
+      responseText: "How close are you to breaking?",
+      effect: { type: "MODIFY_CREW", crewId: member.id, morale: 1 },
+      followUpId: "stress-report",
+    },
+  ];
 
-function generateConversationOptions(member: CrewMember): CrewCommsOption[] {
-  const opts: CrewCommsOption[] = [];
-
-  // Always available: check status
-  opts.push({
-    label: "How are you holding up?",
-    responseText: "How are you holding up?",
-    effect: { type: "MODIFY_CREW", crewId: member.id, morale: 2 },
-    followUpId: "status-reply",
-  });
-
-  // Fatigued/exhausted: offer rest
-  if (member.fatigue > 50 && member.station !== null) {
-    opts.push({
-      label: "Take a break. That's an order.",
-      responseText: "Take a break. That's an order.",
+  if (member.station !== null) {
+    options.push({
+      label: "Stand down and recover",
+      responseText: "Stand down and recover.",
       effect: {
         type: "COMPOSITE",
         effects: [
           { type: "REASSIGN_CREW", crewId: member.id, station: null },
-          { type: "MODIFY_CREW", crewId: member.id, morale: 5 },
+          { type: "MODIFY_CREW", crewId: member.id, fatigue: -10, morale: 6 },
+          { type: "MODIFY_GLOBAL", commandHeat: -4 },
         ],
       },
       followUpId: "rest-ack",
     });
   }
 
-  // Low morale: motivational options
-  if (member.morale < 40) {
-    opts.push({
-      label: "We need you. This crew needs you.",
-      responseText: "We need you. This crew needs you.",
-      effect: { type: "MODIFY_CREW", crewId: member.id, morale: 10 },
-      followUpId: "morale-boost",
-    });
-    opts.push({
-      label: "Focus on the mission. Nothing else matters right now.",
-      responseText: "Focus on the mission. Nothing else matters right now.",
-      effect: { type: "MODIFY_CREW", crewId: member.id, morale: 5, fatigue: -3 },
-      followUpId: "mission-focus",
-    });
-  }
-
-  // High corruption: address the whispers
-  if (member.corruptionExposure > member.corruptionThreshold * 0.5) {
-    opts.push({
-      label: "What are you hearing down there?",
-      responseText: "What are you hearing down there?",
-      effect: { type: "MODIFY_CREW", crewId: member.id, morale: -3, corruptionExposure: -2 },
-      followUpId: "corruption-talk",
-    });
-  }
-
-  // Injured: address the injury
   if (member.injury > 0 && member.station !== "sickbay") {
-    opts.push({
-      label: "Get yourself to sickbay.",
-      responseText: "Get yourself to sickbay.",
+    options.push({
+      label: "Get to support",
+      responseText: "Get to support. Now.",
       effect: {
         type: "COMPOSITE",
         effects: [
           { type: "REASSIGN_CREW", crewId: member.id, station: "sickbay" },
-          { type: "MODIFY_CREW", crewId: member.id, morale: 3 },
+          { type: "MODIFY_GLOBAL", damageControl: -6, commandHeat: -2 },
         ],
       },
-      followUpId: "sickbay-ack",
+      followUpId: "support-ack",
     });
   }
 
-  // Reassign to a different station
   if (member.station !== null) {
-    opts.push({
-      label: "I need you somewhere else.",
+    options.push({
+      label: "I need you somewhere else",
       responseText: "I need you somewhere else.",
       effect: { type: "MODIFY_CREW", crewId: member.id },
       followUpId: "reassign-prompt",
     });
   }
 
-  // Dismiss (harsh)
-  opts.push({
-    label: "Dismissed.",
-    responseText: "Dismissed.",
-    effect: { type: "MODIFY_CREW", crewId: member.id },
-  });
-
-  return opts;
+  return options;
 }
-
-// ─── Follow-up responses ─────────────────────────────────────────────────────
 
 interface FollowUpResult {
   text: string;
@@ -624,101 +470,42 @@ interface FollowUpResult {
 }
 
 function getFollowUp(
+  state: GameState,
   followUpId: string,
   member: CrewMember,
 ): FollowUpResult | null {
   switch (followUpId) {
-    case "status-reply": {
-      const fat = member.fatigue;
-      const mor = member.morale;
-      const inj = member.injury;
-      let text = "";
-      if (inj > 50) text = "Honestly? The pain is getting worse. I could use some time in sickbay.";
-      else if (fat > 80) text = "I can barely keep my eyes open. I need rest, Captain.";
-      else if (mor < 25) text = "I don't know if we're making it out of here. But I'll do my job.";
-      else if (fat > 50) text = "Running on fumes, but I'll manage. Just... don't forget about me.";
-      else if (mor > 70) text = "Good, Captain. I'm good. Let's finish this.";
-      else text = "Holding steady. Nothing I can't handle.";
-
-      if (member.corruptionExposure > member.corruptionThreshold * 0.7) {
-        text += " ...there's something else. The sounds. I'm trying to ignore them.";
-      }
-      return { text };
-    }
-    case "rest-ack":
-      return { text: "Thank you, Captain. I'll be back on my feet soon." };
-    case "morale-boost":
-      return {
-        text: member.morale < 20
-          ? "...I want to believe that. I do."
-          : "You're right. We've come too far to stop now.",
-      };
-    case "mission-focus":
-      return { text: "Understood. Eyes forward." };
-    case "corruption-talk":
-      if (member.corruptionExposure > member.corruptionThreshold) {
+    case "station-report": {
+      if (!member.station) {
         return {
-          text: "It's not hearing anymore, Captain. It's... understanding. Something down here knows us.",
-          options: [
-            {
-              label: "Fight it. That's not real.",
-              responseText: "Fight it. That's not real.",
-              effect: { type: "MODIFY_CREW", crewId: member.id, morale: 5, corruptionExposure: -3 },
-            },
-            {
-              label: "What is it saying?",
-              responseText: "What is it saying?",
-              effect: { type: "MODIFY_CREW", crewId: member.id, corruptionExposure: 5 },
-              followUpId: "corruption-deep",
-            },
-          ],
+          text: `Off watch. Fatigue ${Math.round(member.fatigue)}. Ready to step back in if you need it.`,
         };
       }
+
+      const status = state.crewRoster.stationStatus[member.station];
       return {
-        text: "Low harmonics. Like something humming through the hull. The others hear it too but nobody talks about it.",
-        options: [
-          {
-            label: "It's the pressure. Nothing more.",
-            responseText: "It's the pressure. Nothing more.",
-            effect: { type: "MODIFY_CREW", crewId: member.id, morale: 3 },
-          },
-          {
-            label: "Keep monitoring it. Report any changes.",
-            responseText: "Keep monitoring it. Report any changes.",
-            effect: { type: "MODIFY_CREW", crewId: member.id, morale: 1 },
-          },
-        ],
+        text: `${STATION_LABELS[member.station]} readiness ${Math.round(status.readiness)}. Pressure ${Math.round(status.pressure)}. ${status.pressure > 70 ? "We're close to a miss." : "Holding for now."}`,
       };
-    case "corruption-deep":
+    }
+    case "stress-report":
       return {
-        text: "Our names. It's saying our names. ...Captain, I'm scared.",
-        options: [
-          {
-            label: "We're getting out of here. All of us.",
-            responseText: "We're getting out of here. All of us.",
-            effect: { type: "MODIFY_CREW", crewId: member.id, morale: 8 },
-          },
-          {
-            label: "Sedate yourself. That's an order.",
-            responseText: "Sedate yourself. That's an order.",
-            effect: {
-              type: "COMPOSITE",
-              effects: [
-                { type: "REASSIGN_CREW", crewId: member.id, station: null },
-                { type: "MODIFY_CREW", crewId: member.id, fatigue: 20, corruptionExposure: -5 },
-              ],
-            },
-          },
-        ],
+        text:
+          member.fatigue > 75
+            ? "One more hard order and I start making bad ones of my own."
+            : member.morale < 35
+              ? "Still answering the board, but not much deeper than that."
+              : "Still on the watch, Captain.",
       };
-    case "sickbay-ack":
-      return { text: "On my way. ...thanks, Captain." };
+    case "rest-ack":
+      return { text: "Copy. I will cool off and be ready when you call." };
+    case "support-ack":
+      return { text: "Moving to support. I can still help from there." };
     case "reassign-prompt":
       return {
-        text: "Where do you need me?",
+        text: "Name the station.",
         options: (["sonar", "torpedo", "helm", "reactor", "sickbay"] as const).map((station) => ({
-          label: station.toUpperCase(),
-          responseText: `Report to ${station.toUpperCase()}.`,
+          label: STATION_LABELS[station],
+          responseText: `Take ${STATION_LABELS[station]}.`,
           effect: { type: "REASSIGN_CREW" as const, crewId: member.id, station },
         })),
       };
