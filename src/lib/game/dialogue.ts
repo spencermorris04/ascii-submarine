@@ -82,6 +82,12 @@ const VERB_MAP: Record<string, string> = {
   // environmental awareness
   listen: "listen", hear: "listen",
   examine: "examine", inspect: "examine", study: "examine", investigate: "examine",
+  // new maneuvers
+  blow: "blow", emergency: "blow", surface_emergency: "blow",
+  knuckle: "knuckle", evade: "knuckle",
+  sit: "sit", bottom: "sit", settle: "sit",
+  passive: "passive", toggle: "passive",
+  noisemaker: "noisemaker",
 };
 
 /**
@@ -136,6 +142,15 @@ const NOUN_MAP: Record<string, string> = {
   words: "words", voices: "words",
   mission: "mission",
   history: "history",
+  // new feature nouns
+  vent: "vent", thermal: "vent", vents: "vent",
+  collapse: "collapse", wall: "collapse", tunnel: "collapse",
+  frigate: "frigate",
+  hunter: "hunter-killer", killer: "hunter-killer",
+  ambush: "ambush", ambushsub: "ambush",
+  barnacle: "barnacle", barnacles: "barnacle", swarm: "barnacle",
+  leviathan: "leviathan",
+  sonobuoy: "sonobuoy", sonobuoys: "sonobuoy", buoy: "sonobuoy",
 };
 
 /** Tokens that signal the player is referencing a recent topic */
@@ -439,7 +454,7 @@ export const dialogueRules: DialogueRule[] = [
       if (!state.targetId) return ["No target locked. Ping to reveal contacts, then L to lock, then F to fire."];
       if (state.player.torpedoes === 0) return ["Tubes are empty. Nothing left to throw."];
       const tType = state.loadoutMods.torpedoType;
-      const threshold = tType === "guided" ? 70 : 100;
+      const threshold = tType === "guided" ? 74 : 88;
       if (state.lockProgress < threshold) {
         const pct = Math.round(state.lockProgress);
         const hints: string[] = [];
@@ -610,7 +625,9 @@ export const dialogueRules: DialogueRule[] = [
       const dist = Math.hypot(dx, dy).toFixed(1);
       const brg = Math.round(Math.atan2(dy, dx) * (180 / Math.PI));
       const lockPct = Math.round(state.lockProgress);
-      const fireReady = lockPct >= 100 ? " — FIRE WHEN READY" : ` — lock settling (${lockPct}%)`;
+      const threshold = state.loadoutMods.torpedoType === "guided" ? 74 : 88;
+      const weakestAxis = state.lockSolution.weakestAxis ? ` ${state.lockSolution.weakestAxis}` : "";
+      const fireReady = lockPct >= threshold ? " — FIRE WHEN READY" : ` — lock settling (${lockPct}%${weakestAxis})`;
       return [`Targeting ${t.label}. Range ${dist}, bearing ${brg}.${fireReady}`];
     },
   },
@@ -1763,8 +1780,236 @@ export const dialogueRules: DialogueRule[] = [
   },
 
   // ══════════════════════════════════════════════════════════════════════════════
-  // PRIORITY 30: Help
+  // PRIORITY 75: New tactical maneuvers
   // ══════════════════════════════════════════════════════════════════════════════
+
+  {
+    id: "bottom-sit",
+    priority: 75,
+    keywords: ["bottom sit", "sit on bottom", "settle on bottom", "bottom sitting", "sit bottom"],
+    verbs: ["sit"],
+    tone: "info",
+    responseFactory: () => ["Initiating bottom-sit procedure."],
+    action: { type: "BOTTOM_SIT" },
+  },
+
+  {
+    id: "emergency-blow",
+    priority: 78,
+    keywords: ["emergency blow", "blow ballast", "emergency surface", "blow tanks", "e blow"],
+    verbs: ["blow"],
+    tone: "alert",
+    responseFactory: () => ["Emergency blow initiated."],
+    action: { type: "EMERGENCY_BLOW" },
+  },
+
+  {
+    id: "knuckle-turn",
+    priority: 75,
+    keywords: ["knuckle turn", "knuckle", "hard turn", "cavitate", "knuckle wake"],
+    verbs: ["knuckle"],
+    tone: "info",
+    responseFactory: () => ["Executing knuckle turn."],
+    action: { type: "KNUCKLE_TURN" },
+  },
+
+  {
+    id: "passive-sonar",
+    priority: 72,
+    keywords: ["passive sonar", "passive mode", "toggle passive", "passive", "active sonar"],
+    verbs: ["passive"],
+    tone: "info",
+    responseFactory: () => ["Toggling sonar mode."],
+    action: { type: "TOGGLE_PASSIVE_SONAR" },
+  },
+
+  {
+    id: "fire-noisemaker",
+    priority: 74,
+    keywords: ["fire noisemaker", "noisemaker torpedo", "launch noisemaker", "noise torpedo", "nm torpedo"],
+    verbs: ["noisemaker"],
+    tone: "info",
+    responseFactory: () => ["Launching noisemaker torpedo."],
+    action: { type: "FIRE_NOISEMAKER" },
+  },
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // PRIORITY 45: New mechanic help topics
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  {
+    id: "ask-about-vent",
+    priority: 45,
+    intents: ["query-topic", "question"],
+    nouns: ["vent"],
+    tone: "info",
+    responseFactory: () => [
+      "Thermal vents create noise clouds that mask our signature. Enemies can't distinguish us from the vent's output. But our sonar range is reduced while inside — the heat distorts the returns.",
+      "Nature's countermeasure. The geothermal vents produce ambient noise around 50 units — enough to hide in. The trade-off: our active ping range drops by 40% inside the field. Choose wisely — blind but invisible, or visible but aware.",
+    ],
+  },
+
+  {
+    id: "ask-about-collapse",
+    priority: 45,
+    intents: ["query-topic", "question"],
+    nouns: ["collapse"],
+    tone: "info",
+    responseFactory: () => [
+      "Weak tunnel walls are detectable on sonar — look for the warnings when you're near one. A torpedo detonation nearby will bring the ceiling down, permanently sealing the passage. Good for blocking pursuit. Bad if you needed that route.",
+      "Some tunnels have structural fractures. Kill a target near a weak wall and the explosion will collapse the passage. One-way decision — the rock doesn't un-fall.",
+    ],
+  },
+
+  {
+    id: "ask-about-frigate",
+    priority: 45,
+    intents: ["query-topic", "question"],
+    nouns: ["frigate"],
+    tone: "info",
+    responseFactory: () => [
+      "Frigates: fast, light destroyer variant. They tow a sonar array — excellent detection behind them, but nearly blind directly ahead. Approach from the bow. They carry fewer depth charges but they're quicker to redeploy.",
+      "The frigate's towed array gives it a 120-unit detection cone astern, but the forward 30 degrees is a blind spot. Use it. She's faster than a destroyer but thinner-skinned — one less hit to kill.",
+    ],
+  },
+
+  {
+    id: "ask-about-hunter-killer",
+    priority: 45,
+    intents: ["query-topic", "question"],
+    nouns: ["hunter-killer"],
+    tone: "info",
+    responseFactory: () => [
+      "Hunter-killer destroyers carry a helicopter that deploys sonobuoys — temporary listening devices scattered in a pattern around our last known position. Navigate between them or wait for them to expire. About 20 ticks each.",
+      "The worst of the surface fleet. The HK drops sonobuoys from a helicopter — each one is a tiny sonar station pinging our position back to the mother ship. They decay after 20 ticks, but that's a long time when you're boxed in.",
+    ],
+  },
+
+  {
+    id: "ask-about-ambush",
+    priority: 45,
+    intents: ["query-topic", "question"],
+    nouns: ["ambush"],
+    tone: "warning",
+    responseFactory: () => [
+      "Ambush submarines sit completely silent in tunnels — invisible until you're within 15 units or ping them at close range. Then they fire immediately. Check your corners.",
+      "They wait. Zero noise, zero signature. You won't see them until they see you. And when they do, the first thing you'll hear is their torpedo. Ping cautiously near tunnel mouths.",
+    ],
+  },
+
+  {
+    id: "ask-about-barnacle",
+    priority: 45,
+    intents: ["query-topic", "question"],
+    nouns: ["barnacle"],
+    tone: "warning",
+    responseFactory: () => [
+      "Barnacle swarms attach to the hull when we pass through their territory. Each one increases our noise by 2 units per tick — they're cumulative. To remove: surface to scrape them off, or go flank speed for 5 ticks to shake them loose.",
+      "Organic parasites. They cling to the hull and vibrate with our machinery, amplifying our acoustic signature. The longer we ignore them, the louder we get. Flank speed or surfacing clears them.",
+    ],
+  },
+
+  {
+    id: "ask-about-leviathan",
+    priority: 45,
+    intents: ["query-topic", "question"],
+    nouns: ["leviathan"],
+    tone: "mystery",
+    responseFactory: () => [
+      "The Leviathan cannot be killed. It follows a patrol route through the cave system — massive, invulnerable, always visible on passive sonar. Time your crossing of its path. Getting within 20 units is lethal.",
+      "Some things are not meant to be fought. The Leviathan fills the sonar display. It follows its ancient path and cares nothing for us. We are debris to it. Watch its route. Find the gaps. Move through them.",
+    ],
+  },
+
+  {
+    id: "ask-about-sonobuoy",
+    priority: 45,
+    intents: ["query-topic", "question"],
+    nouns: ["sonobuoy"],
+    tone: "info",
+    responseFactory: () => [
+      "Sonobuoys are temporary listening devices dropped by hunter-killer helicopters. They form a detection net around our last known position. Each one pings for about 20 ticks before its battery dies. Thread between them or wait them out.",
+    ],
+  },
+
+  {
+    id: "world-directory",
+    priority: 32,
+    keywords: ["topics", "topic list", "lore", "codex", "directory", "story threads", "worldbuilding"],
+    tone: "info",
+    responseFactory: ({ state }) => {
+      const liveTopics = [
+        "ask about mission",
+        "ask about lattice",
+        "ask about phase",
+        "ask about orpheus",
+        "ask about silence",
+        "ask about logs",
+      ];
+
+      if (state.unlockRecord.endings.length > 0) liveTopics.push("ask about previous");
+      if (state.player.depth === "abyss" || state.player.stress >= 55) liveTopics.push("ask about words");
+      if (state.contacts.some((contact) => contact.alive && contact.type === "monster")) liveTopics.push("ask about monster");
+      if (state.contacts.some((contact) => contact.alive && contact.type === "leviathan")) liveTopics.push("ask about leviathan");
+
+      return [
+        `Story threads online: ${liveTopics.join(" | ")}. For atmosphere instead of orders: listen, examine, think, surroundings.`,
+        "Bridge rituals: status, where, listen, examine, think. Archive threads: mission, lattice, phase, silence, logs, ORPHEUS. Ask directly or use the terminal prompt boards.",
+      ];
+    },
+  },
+
+  {
+    id: "surroundings-report",
+    priority: 31,
+    keywords: ["surroundings", "outside the hull", "around us", "outside"],
+    tone: "mystery",
+    responseFactory: ({ state }) => {
+      const rng = mkRng(state);
+      const visual = generateExamineDescription(state, state.corruption, rng);
+      const acoustic = generateListenDescription(state, state.corruption, rng);
+      return [`${visual[0] ?? "The water outside refuses a clean description."} ${acoustic[0] ?? "The array reports a patient silence."}`];
+    },
+  },
+
+  {
+    id: "query-logs",
+    priority: 31,
+    intents: ["query-topic", "question"],
+    nouns: ["logs", "history"],
+    tone: "mystery",
+    responseFactory: ({ state }) => {
+      const loreCount = state.unlockRecord.lore.length;
+      const endingCount = state.unlockRecord.endings.length;
+
+      if (endingCount > 0) {
+        return [
+          `Persistent archive contains ${endingCount} completed run record${endingCount !== 1 ? "s" : ""} and ${loreCount} recovered fragment${loreCount !== 1 ? "s" : ""}. ORPHEUS was not built to remember across missions. It remembers anyway.`,
+          "The restricted archive is full of partial debriefs, clipped sonar traces, and captains who sound almost like you. Some of the records predate this hull. Ask about previous or phase if you want the parts that are safe to print.",
+        ];
+      }
+
+      return [
+        `Archive depth is shallow: ${loreCount} recovered fragment${loreCount !== 1 ? "s" : ""}, no completed extraction records yet. ORPHEUS is already keeping a longer memory than command requested.`,
+        "Most of the logbook is sealed behind outcomes you have not survived to see. For now, ask about mission, lattice, silence, or phase and let the archive grow teeth slowly.",
+      ];
+    },
+  },
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // PRIORITY 30: Help (updated)
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  {
+    id: "help-expanded",
+    priority: 31,
+    keywords: ["help", "commands", "what can", "how do i start", "what do i do"],
+    tone: "info",
+    responseFactory: () => [
+      "Actions: ping / lock / fire / quiet / deploy decoy / knuckle / bottom sit / emergency blow / passive sonar / fire noisemaker. Queries: status / where / ask about [topic]. Atmosphere: think / listen / examine / surroundings. Discovery: topics / ask about logs.",
+      "Maneuvers: knuckle, bottom sit, emergency blow, passive sonar, fire noisemaker. World threads: mission, lattice, phase, silence, ORPHEUS, logs, previous runs, monster ecology, fleet variants. If you do not know where to start, type: topics",
+    ],
+  },
 
   {
     id: "help",
@@ -1772,8 +2017,8 @@ export const dialogueRules: DialogueRule[] = [
     keywords: ["help", "commands", "what can", "how do i start", "what do i do"],
     tone: "info",
     responseFactory: () => [
-      "Actions: ping / lock / fire / quiet / deploy decoy / look radar / look sonar. Queries: status / where / ask about [topic]. Reflection: think / listen / examine. Topics: monster, boat, sub, hull, battery, noise, depth, extraction, orpheus, war, lattice, syndicate, wreck, abyss, silence, words, phase, logs, mission.",
-      "I understand verbs and nouns. Actions: ping, lock, fire, quiet, deploy decoy. Awareness: listen (soundscape), examine (surroundings), think (captain's log). Questions: ask about [topic] or what is [topic]. When I have more to say, I'll tell you — say 'go on' to continue.",
+      "Actions: ping / lock / fire / quiet / deploy decoy / knuckle / bottom sit / emergency blow / passive sonar / fire noisemaker. Queries: status / where / ask about [topic]. Reflection: think / listen / examine. Topics: monster, boat, sub, hull, battery, noise, depth, extraction, vent, collapse, frigate, hunter-killer, ambush, barnacle, leviathan, sonobuoy.",
+      "Maneuvers: 'knuckle' (hard 180° with false return), 'bottom sit' (silent on seafloor), 'emergency blow' (rapid ascent), 'passive sonar' (toggle active/passive), 'fire noisemaker' (blind enemy sonar). Standard: ping, lock, fire, quiet, deploy decoy. Ask about any topic for details.",
     ],
   },
 ];
