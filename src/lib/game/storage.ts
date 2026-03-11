@@ -1,4 +1,5 @@
-import type { RunState, UnlockRecord } from "./types";
+import type { RouteConsequences, RunState, UnlockRecord } from "./types";
+import { DEFAULT_CONTENT_CONSEQUENCES, DEFAULT_CREW_HISTORY, DEFAULT_GAME_SETTINGS, DEFAULT_KEY_BINDINGS } from "./types";
 
 export const STORAGE_KEY = "ascii-submarine-save-v1";
 export const CAMPAIGN_STORAGE_KEY = "ascii-submarine-campaign-v1";
@@ -6,9 +7,7 @@ export const CAMPAIGN_STORAGE_KEY = "ascii-submarine-campaign-v1";
 export const defaultUnlockRecord: UnlockRecord = {
   lore: [],
   endings: [],
-  settings: {
-    muted: false,
-  },
+  settings: { ...DEFAULT_GAME_SETTINGS },
 };
 
 export function mergeUnlockRecord(record?: Partial<UnlockRecord>): UnlockRecord {
@@ -16,7 +15,12 @@ export function mergeUnlockRecord(record?: Partial<UnlockRecord>): UnlockRecord 
     lore: [...new Set(record?.lore ?? defaultUnlockRecord.lore)],
     endings: [...new Set(record?.endings ?? defaultUnlockRecord.endings)],
     settings: {
-      muted: record?.settings?.muted ?? defaultUnlockRecord.settings.muted,
+      muted: record?.settings?.muted ?? false,
+      textScale: record?.settings?.textScale ?? 1.0,
+      highContrast: record?.settings?.highContrast ?? false,
+      reduceMotion: record?.settings?.reduceMotion ?? false,
+      softenCorruption: record?.settings?.softenCorruption ?? false,
+      keyBindings: { ...DEFAULT_KEY_BINDINGS, ...(record?.settings?.keyBindings ?? {}) },
     },
   };
 }
@@ -56,12 +60,48 @@ export function saveCampaignRun(run: RunState) {
   } catch { /* storage full or unavailable */ }
 }
 
+const DEFAULT_ROUTE_CONSEQUENCES: RouteConsequences = {
+  corridorBurned: false,
+  artifactRecovered: false,
+  ghostRunCount: 0,
+  totalKills: 0,
+  cleanZoneStreak: 0,
+};
+
 export function loadCampaignRun(): RunState | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(CAMPAIGN_STORAGE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as RunState;
+    const run = JSON.parse(raw) as RunState;
+    // Migrate: ensure routeConsequences exists for pre-mission-family saves
+    if (!run.routeConsequences) {
+      run.routeConsequences = { ...DEFAULT_ROUTE_CONSEQUENCES };
+    }
+    // Migrate: ensure contentConsequences exists
+    if (!run.contentConsequences) {
+      run.contentConsequences = { ...DEFAULT_CONTENT_CONSEQUENCES };
+    }
+    // Migrate: ensure deadCrewNames exists
+    if (!run.deadCrewNames) {
+      run.deadCrewNames = [];
+    }
+    // Migrate: ensure all crew members have history
+    if (run.crew) {
+      for (const member of run.crew) {
+        if (!member.history) {
+          member.history = { ...DEFAULT_CREW_HISTORY };
+        }
+      }
+    }
+    if (run.recruitPool) {
+      for (const member of run.recruitPool) {
+        if (!member.history) {
+          member.history = { ...DEFAULT_CREW_HISTORY };
+        }
+      }
+    }
+    return run;
   } catch {
     return null;
   }

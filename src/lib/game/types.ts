@@ -165,6 +165,56 @@ export const DEFAULT_BEHAVIOR_PROFILE: BehaviorProfile = {
   lastWarningHeeded: true,
 };
 
+// ─── Scenario beat system ────────────────────────────────────────────────────
+
+export type ScenarioEffect =
+  | { type: "TRANSCRIPT"; lines: { text: string; tone: EntryTone }[] }
+  | { type: "CUE"; cue: AudioCue }
+  | { type: "SPAWN_CONTACT"; spec: EnemySpec; nearPlayer?: boolean; distance?: { min: number; max: number }; aiState?: EnemyAiState }
+  | { type: "MUTATE_CONTACT"; filter: ScenarioContactFilter; mutations: Partial<Pick<Contact, "aiState" | "alertLevel" | "speed" | "monsterStage">> }
+  | { type: "SET_ALERT"; delta?: number; absolute?: number }
+  | { type: "SET_OBJECTIVE_FLAG"; key: string; value: string | number | boolean }
+  | { type: "SET_SESSION_FLAG"; flag: string; value?: boolean }
+  | { type: "MODIFY_PLAYER"; hull?: number; battery?: number; noise?: number; stress?: number }
+  | { type: "MODIFY_CREW"; filter: ScenarioCrewFilter; morale?: number; fatigue?: number; corruptionExposure?: number };
+
+export interface ScenarioContactFilter {
+  type?: string;
+  alive?: boolean;
+  label?: string;
+  monsterStage?: MonsterStage;
+}
+
+export interface ScenarioCrewFilter {
+  all?: boolean;
+  station?: StationId;
+  trait?: CrewTrait;
+  alive?: boolean;
+}
+
+export interface ScenarioBeat {
+  id: string;
+  zoneId: string;
+  /** Session flag set to prevent re-firing */
+  flag: string;
+  /** Condition predicate evaluated against game state */
+  condition: (s: GameState) => boolean;
+  /** Ordered list of effects to apply */
+  effects: ScenarioEffect[];
+  /** Only fire if route/content consequence flags match */
+  routeGate?: Partial<RouteConsequences & ContentConsequences>;
+}
+
+// ─── Incident attribution ───────────────────────────────────────────────────
+
+export interface IncidentEvent {
+  tick: number;
+  category: "detection" | "alert" | "damage" | "fire" | "objective" | "spawn";
+  source: string;
+  description: string;
+  delta?: number;
+}
+
 // ─── Crew management types ───────────────────────────────────────────────────
 
 export type CrewRole = "sonar" | "weapons" | "helm" | "engineer" | "medic";
@@ -193,6 +243,30 @@ export type CrewCondition =
   | "corrupted"    // corruption > threshold: unreliable
   | "dead";
 
+export interface CrewScar {
+  zoneId: string;
+  description: string;
+}
+
+export interface CrewCommendation {
+  zoneId: string;
+  action: string;
+}
+
+export interface CrewHistory {
+  scars: CrewScar[];
+  commendations: CrewCommendation[];
+  deadComrades: string[];
+  zonesServed: number;
+}
+
+export const DEFAULT_CREW_HISTORY: CrewHistory = {
+  scars: [],
+  commendations: [],
+  deadComrades: [],
+  zonesServed: 0,
+};
+
 export interface CrewMember {
   id: string;
   name: string;
@@ -208,6 +282,7 @@ export interface CrewMember {
   alive: boolean;
   ticksSinceRest: number;      // continuous ticks on station
   ticksInSickbay: number;      // healing counter
+  history: CrewHistory;
 }
 
 export interface CrewStationStatus {
@@ -453,6 +528,8 @@ export interface MissionObjective {
   recoveryProgress: number;    // ticks completed so far
   recoveryComplete: boolean;
   recoveryCorruptionPerTick: number;
+  /** Authored narrative lines for recovery milestones (from zone template) */
+  recoveryNarrative: string[];
 }
 
 export interface TerminalEntry {
@@ -463,12 +540,35 @@ export interface TerminalEntry {
   tick: number;
 }
 
+export interface GameSettings {
+  muted: boolean;
+  textScale: number;           // 0.8-1.5, default 1.0
+  highContrast: boolean;
+  reduceMotion: boolean;
+  softenCorruption: boolean;
+  keyBindings: Record<string, string>;
+}
+
+export const DEFAULT_KEY_BINDINGS: Record<string, string> = {
+  turnLeft: "a", turnRight: "d", silent: "1", standard: "2", flank: "3",
+  ping: " ", lock: "l", fire: "f", quiet: "q", decoy: "g",
+  bottomSit: "b", emergencyBlow: "e", knuckle: "k", passiveSonar: "p",
+  help: "?", map: "`", pause: "Escape",
+};
+
+export const DEFAULT_GAME_SETTINGS: GameSettings = {
+  muted: false,
+  textScale: 1.0,
+  highContrast: false,
+  reduceMotion: false,
+  softenCorruption: false,
+  keyBindings: { ...DEFAULT_KEY_BINDINGS },
+};
+
 export interface UnlockRecord {
   lore: string[];
   endings: string[];
-  settings: {
-    muted: boolean;
-  };
+  settings: GameSettings;
 }
 
 // ─── Dialogue rule system ──────────────────────────────────────────────────────
@@ -606,6 +706,8 @@ export interface GameState {
   noiseClouds: NoiseCloud[];
   directionalAlerts: DirectionalAlert[];
   highTensionTicks: number;
+  // Incident attribution feed
+  incidents: IncidentEvent[];
 }
 
 export interface LoadoutMods {
@@ -648,7 +750,8 @@ export type GameAction =
   | { type: "EMERGENCY_BLOW" }
   | { type: "KNUCKLE_TURN" }
   | { type: "TOGGLE_PASSIVE_SONAR" }
-  | { type: "FIRE_NOISEMAKER" };
+  | { type: "FIRE_NOISEMAKER" }
+  | { type: "SET_SETTINGS"; settings: Partial<GameSettings> };
 
 // ─── Campaign types ──────────────────────────────────────────────────────────
 
@@ -749,6 +852,10 @@ export interface RunState {
   crewLostTotal: number;
   // Route consequence tracking
   routeConsequences: RouteConsequences;
+  // Content consequence tracking (non-numeric campaign effects)
+  contentConsequences: ContentConsequences;
+  // Names of all crew lost this run (for memorial references)
+  deadCrewNames: string[];
 }
 
 export interface RouteConsequences {
@@ -763,6 +870,24 @@ export interface RouteConsequences {
   /** Zones completed without crew loss — affects recruit quality */
   cleanZoneStreak: number;
 }
+
+export interface ContentConsequences {
+  /** totalKills > 10 → later zones have adapted patrol patterns */
+  enemyAdapted: boolean;
+  /** Crew died → later debriefs/comms reference them */
+  crewMemorialized: boolean;
+  /** Artifact recovered + specific zone → intel advantage */
+  decodedArtifact: boolean;
+  /** cleanZoneStreak >= 3 → elite recruit in pool */
+  eliteRecruitUnlocked: boolean;
+}
+
+export const DEFAULT_CONTENT_CONSEQUENCES: ContentConsequences = {
+  enemyAdapted: false,
+  crewMemorialized: false,
+  decodedArtifact: false,
+  eliteRecruitUnlocked: false,
+};
 
 export interface CampaignState {
   screen: CampaignScreen;
@@ -792,6 +917,12 @@ export interface DebriefResult {
   familyBonusLabel: string;
   /** Family-specific bonus/penalty salvage amount */
   familyBonusSalvage: number;
+  /** Post-mission coaching tips based on what happened */
+  coachingLines: string[];
+  /** Post-mission notes on what went well (success analysis) */
+  successNotes: string[];
+  /** Aggregated incident counts for debrief display */
+  incidentSummary: { category: string; count: number }[];
 }
 
 export type CampaignAction =

@@ -473,3 +473,106 @@ describe("route consequences", () => {
     }
   });
 });
+
+// ─── Edge Case Tests ─────────────────────────────────────────────────────────
+
+describe("silent-transit stays in hunting phase", () => {
+  it("silent-corridor state starts in hunting phase with no extraction transition", () => {
+    const zone = getZoneTemplate("silent-corridor");
+    const state = createInitialState(42, defaultUnlockRecord, zone);
+    expect(state.phase).toBe("hunting");
+    expect(state.objective.family).toBe("silent-transit");
+    // requiredKills is 0 — but phase should NOT auto-transition to extraction
+    expect(state.objective.requiredSubs).toBe(0);
+    expect(state.objective.requiredBoats).toBe(0);
+  });
+});
+
+describe("recovery corruption persistence", () => {
+  it("recovery debrief includes corruption from recovery hold ticks", () => {
+    const zone = getZoneTemplate("november-7");
+    const state = createInitialState(42, defaultUnlockRecord, zone);
+    // Simulate 30 ticks of recovery (0.4 corruption per tick = 12 extra)
+    const modified: GameState = {
+      ...state,
+      objective: {
+        ...state.objective,
+        recoveryProgress: 30,
+        recoveryComplete: false,
+      },
+      corruption: state.corruption + 30 * 0.4,
+      tick: 200,
+      ending: "artifact-lost",
+    };
+    const debrief = calculateDebrief(modified, zone);
+    // Should include zone.corruptionGain (22) + recovery corruption (30 * 0.4 = 12)
+    expect(debrief.corruptionGained).toBe(22 + 12);
+  });
+
+  it("full recovery debrief includes full recovery corruption", () => {
+    const zone = getZoneTemplate("november-7");
+    const state = createInitialState(42, defaultUnlockRecord, zone);
+    const modified: GameState = {
+      ...state,
+      objective: {
+        ...state.objective,
+        recoveryProgress: 40,
+        recoveryComplete: true,
+      },
+      corruption: state.corruption + 40 * 0.4,
+      tick: 250,
+      ending: "artifact-secured",
+    };
+    const debrief = calculateDebrief(modified, zone);
+    // Zone corruption (22) + 40 ticks * 0.4 = 16
+    expect(debrief.corruptionGained).toBe(22 + 16);
+  });
+});
+
+describe("november-7 uses authored recovery narrative", () => {
+  it("november-7 state has recovery narrative from zone template", () => {
+    const zone = getZoneTemplate("november-7");
+    const state = createInitialState(42, defaultUnlockRecord, zone);
+    expect(state.objective.recoveryNarrative.length).toBe(8);
+    expect(state.objective.recoveryNarrative[0]).toContain("ORPHEUS is receiving");
+  });
+});
+
+describe("artifact intel consequence", () => {
+  it("artifact intel flag is set when artifactRecovered is true and entering final zone", () => {
+    let state = createInitialCampaignState();
+    state = campaignReducer(state, { type: "START_RUN", seed: 42 });
+    // Manually set route consequences and zone to final
+    state = {
+      ...state,
+      run: {
+        ...state.run!,
+        currentZoneId: state.run!.zoneGraph.finalZone,
+        routeConsequences: {
+          ...state.run!.routeConsequences,
+          artifactRecovered: true,
+        },
+      },
+    };
+    state = campaignReducer(state, { type: "START_ZONE" });
+    expect(state.mission!.sessionFlags.artifactIntel).toBe(true);
+  });
+
+  it("artifact intel flag is NOT set when artifactRecovered is false", () => {
+    let state = createInitialCampaignState();
+    state = campaignReducer(state, { type: "START_RUN", seed: 42 });
+    state = {
+      ...state,
+      run: {
+        ...state.run!,
+        currentZoneId: state.run!.zoneGraph.finalZone,
+        routeConsequences: {
+          ...state.run!.routeConsequences,
+          artifactRecovered: false,
+        },
+      },
+    };
+    state = campaignReducer(state, { type: "START_ZONE" });
+    expect(state.mission!.sessionFlags.artifactIntel).toBeUndefined();
+  });
+});

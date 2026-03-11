@@ -1229,7 +1229,7 @@ function stopAmbientLayers(layers: AmbientLayers) {
 
 // ─── Hook ──────────────────────────────────────────────────────────────────────
 
-export function useAudioEngine(muted: boolean, state: GameState | null, corruption = 0, intensity: EnvironmentIntensity = DEFAULT_INTENSITY) {
+export function useAudioEngine(muted: boolean, state: GameState | null, corruption = 0, intensity: EnvironmentIntensity = DEFAULT_INTENSITY, paused = false) {
   const ctxRef     = useRef<AudioContext | null>(null);
   const masterRef  = useRef<GainNode | null>(null);
   const pinkRef    = useRef<AudioBuffer | null>(null);
@@ -1304,6 +1304,16 @@ export function useAudioEngine(muted: boolean, state: GameState | null, corrupti
     // Tone.js destination mute
     Tone.getDestination().volume.rampTo(muted ? -Infinity : -6, 0.3);
   }, [muted]);
+
+  // Pause/resume AudioContext when paused changes
+  useEffect(() => {
+    if (!ctxRef.current) return;
+    if (paused) {
+      void ctxRef.current.suspend();
+    } else {
+      void ctxRef.current.resume();
+    }
+  }, [paused]);
 
   // Clean up AudioContext + Tone.js effects bus on unmount
   useEffect(() => {

@@ -74,6 +74,10 @@ import {
   generateBehaviorCommentary,
   CONVERSATION_CHAINS,
 } from "./narrative";
+import { checkTutorialHints } from "./tutorial";
+import { checkAndFireScenarioBeats } from "./scenario-executor";
+import type { ScenarioContext } from "./scenario-executor";
+import type { IncidentEvent } from "./types";
 
 const TICK_BATTERY_DRAIN = {
   silent: 0.02,
@@ -132,7 +136,7 @@ const CRUSH_DEPTH_LOW_HULL_THRESHOLD = 40; // increased damage below this hull %
 const CRUSH_DEPTH_LOW_HULL_DAMAGE = 0.35;
 
 
-function createRng(seed: number) {
+export function createRng(seed: number) {
   let value = seed >>> 0;
 
   return () => {
@@ -232,7 +236,7 @@ export function relativeBearing(playerHeading: number, bearing: number) {
 
 export { PING_RANGE };
 
-function makeEntry(
+export function makeEntry(
   tick: number,
   speaker: TerminalEntry["speaker"],
   tone: TerminalEntry["tone"],
@@ -247,7 +251,7 @@ function makeEntry(
   };
 }
 
-function pushEntry(
+export function pushEntry(
   state: GameState,
   speaker: TerminalEntry["speaker"],
   tone: TerminalEntry["tone"],
@@ -259,10 +263,38 @@ function pushEntry(
   }
 }
 
-function setCue(state: GameState, cue: AudioCue) {
+export function setCue(state: GameState, cue: AudioCue) {
   state.lastCue = cue;
   state.lastCueNonce += 1;
 }
+
+const MAX_INCIDENTS = 24;
+
+export function recordIncident(
+  state: GameState,
+  category: IncidentEvent["category"],
+  source: string,
+  description: string,
+  delta?: number,
+) {
+  state.incidents = [
+    ...state.incidents,
+    { tick: state.tick, category, source, description, delta },
+  ].slice(-MAX_INCIDENTS);
+}
+
+/** Context object passed to scenario executor (avoids circular imports) */
+export const scenarioContext: ScenarioContext = {
+  pushEntry,
+  setCue: (s, cue) => setCue(s, cue as AudioCue),
+  placeContact: (rng, contacts, id, type, label, depth, behavior, speed, hp, rMin, rMax, anchor) =>
+    placeContact(
+      rng, contacts, id,
+      type as ContactType, label, depth as DepthBand,
+      behavior as ContactBehavior, speed, hp, rMin, rMax, anchor,
+    ),
+  createRng,
+};
 
 function addLoreUnlock(state: GameState, lore: string) {
   if (!state.unlockRecord.lore.includes(lore)) {
@@ -352,7 +384,7 @@ function createContactRecord(
   } satisfies Contact;
 }
 
-function placeContact(
+export function placeContact(
   rng: () => number,
   existingContacts: Contact[],
   id: string,
@@ -757,6 +789,7 @@ function createBaseInitialState(
       recoveryProgress: 0,
       recoveryComplete: false,
       recoveryCorruptionPerTick: familyConfig?.recoveryCorruptionPerTick ?? 0,
+      recoveryNarrative: familyConfig?.recoveryNarrative ?? [],
     },
     transcript,
     targetId: null,
@@ -769,7 +802,12 @@ function createBaseInitialState(
     ending: null,
     unlockRecord: mergedUnlocks,
     responseMemory: {},
-    sessionFlags: {},
+    sessionFlags: zone
+      ? {
+          [`zone:${zone.id}`]: true,
+          ...(zone.monsterPresence === "none" ? { noMonsterSpawns: true } : {}),
+        }
+      : {},
     lastCue: null,
     lastCueNonce: 0,
     conversation: {
@@ -798,6 +836,7 @@ function createBaseInitialState(
     noiseClouds: [],
     directionalAlerts: [],
     highTensionTicks: 0,
+    incidents: [],
   };
 }
 
@@ -1476,6 +1515,7 @@ function updateSubmarineAI(state: GameState, sub: Contact, dist: number, sameDep
       state.sessionFlags[firingSolFlag] = true;
       pushEntry(state, "terminal", "alert", `${sub.label} has a firing solution. Change depth or go silent NOW.`);
       setCue(state, "warning");
+      recordIncident(state, "detection", sub.label, `${sub.label} has firing solution`);
     }
   }
 
@@ -1523,7 +1563,8 @@ function updateSubmarineAI(state: GameState, sub: Contact, dist: number, sameDep
       exploded: false,
     };
     state.incomingTorpedoes.push(torp);
-    pushEntry(state, "terminal", "alert", `Torpedo in the water! Incoming from ${sub.label}!`);
+    const impactSecs = Math.round(duration * 0.28);
+    pushEntry(state, "terminal", "alert", `Torpedo in the water! Incoming from ${sub.label} — impact in ~${impactSecs}s. Change depth or evade!`);
   }
 }
 
@@ -1724,9 +1765,26 @@ function updateChoirAI(state: GameState, contact: Contact, dist: number) {
   const turnRate = 0.15 + deadCount * 0.05;
   contact.heading = wrapAngle(contact.heading + relativeBearing(contact.heading, bearingToPlayer) * turnRate);
 
-  // Corruption aura (increases with fewer members)
+  // Corruption aura (increases with fewer members — killing Voices makes the song worse)
   if (dist < 40) {
     state.player.stress = clamp(state.player.stress + 0.8 + deadCount * 0.3, 0, 100);
+    // Corruption escalation: proximity to active Choir corrupts the boat
+    const corruptionRate = state.sessionFlags.artifactIntel ? 0.08 : 0.15;
+    state.corruption = clamp(state.corruption + corruptionRate + deadCount * 0.05, 0, 100);
+  }
+
+  // Acoustic interference — heading drift when Choir is close and approaching/striking
+  if (dist < 35 && (contact.monsterStage === "approaching" || contact.monsterStage === "striking")) {
+    const driftScale = 0.6 + deadCount * 0.3;
+    const rng = createRng(state.seed + state.tick * 3 + contact.id.charCodeAt(0));
+    const drift = (rng() - 0.5) * driftScale;
+    state.player.heading = wrapAngle(state.player.heading + drift);
+    // Warn once per zone
+    if (!state.sessionFlags.choirDrift) {
+      state.sessionFlags.choirDrift = true;
+      pushEntry(state, "terminal", "warning",
+        "Helm is fighting the stick. The acoustic pattern is interfering with our gyroscope.");
+    }
   }
 
   // Harmonic attack
@@ -1742,6 +1800,26 @@ function updateChoirAI(state: GameState, contact: Contact, dist: number) {
     state.sessionFlags.choirSighted = true;
     pushEntry(state, "terminal", "mystery",
       "Four contacts. Moving in formation. They're singing something the sonar can almost parse.");
+    setCue(state, "monster");
+  }
+
+  // Escalation narration as Voices die
+  if (deadCount === 1 && !state.sessionFlags.choirEscalate1) {
+    state.sessionFlags.choirEscalate1 = true;
+    pushEntry(state, "terminal", "mystery",
+      "One Voice silenced. The others are singing louder. The frequency is shifting — the hull is vibrating.");
+    setCue(state, "monster");
+  }
+  if (deadCount === 2 && !state.sessionFlags.choirEscalate2) {
+    state.sessionFlags.choirEscalate2 = true;
+    pushEntry(state, "terminal", "alert",
+      "Two Voices remain. The harmonics have become a scream. Corruption readings are climbing fast.");
+    setCue(state, "monster");
+  }
+  if (deadCount === 3 && !state.sessionFlags.choirEscalate3) {
+    state.sessionFlags.choirEscalate3 = true;
+    pushEntry(state, "terminal", "alert",
+      "The last Voice is alone. It's not singing anymore — it's shrieking. Everything is resonating.");
     setCue(state, "monster");
   }
 }
@@ -1944,6 +2022,9 @@ const RECURRING_MONSTER_DEADLINE_TICKS = 428;
 function maybeForceMonsterSpawn(state: GameState) {
   if (state.phase !== "hunting") return;
 
+  // Don't force-spawn monsters in zones with monsterPresence "none" (e.g. training-ops)
+  if (state.sessionFlags.noMonsterSpawns) return;
+
   // Check if any alive monster/eldritch is actively engaging (stalking or closer, or within 50u)
   const MONSTER_TYPES: ContactType[] = ["monster", "echo-hunter", "mimic", "depth-worm", "the-choir", "barnacle-swarm", "leviathan"];
   const hasActiveMonster = state.contacts.some((c) => {
@@ -2080,6 +2161,28 @@ function applyPing(state: GameState) {
         : "";
   pushEntry(state, "terminal", "info", `Sonar ping away.${depthNote}${rangeNote}${crewNote}`);
   setCue(state, "ping");
+
+  // Scan summary — count what the ping revealed
+  const revealed = state.contacts.filter((c) => c.alive && c.revealedTicks > 0);
+  const subs = revealed.filter((c) => c.type === "submarine" || c.type === "ambush-sub" || c.type === "noisemaker-sub");
+  const warships = revealed.filter((c) => c.type === "destroyer" || c.type === "frigate" || c.type === "hunter-killer");
+  const boats = revealed.filter((c) => c.type === "boat");
+  const hostiles = revealed.filter((c) => c.type !== "obstacle" && c.type !== "decoy");
+  const threats = hostiles.filter((c) => c.aiState === "firing-solution" || c.aiState === "attack");
+
+  if (hostiles.length > 0) {
+    const parts: string[] = [];
+    if (subs.length > 0) parts.push(`${subs.length} sub${subs.length > 1 ? "s" : ""}`);
+    if (warships.length > 0) parts.push(`${warships.length} warship${warships.length > 1 ? "s" : ""}`);
+    if (boats.length > 0) parts.push(`${boats.length} surface`);
+    const eldritch = revealed.filter((c) => c.type === "echo-hunter" || c.type === "mimic" || c.type === "depth-worm" || c.type === "the-choir" || c.type === "monster");
+    if (eldritch.length > 0) parts.push(`${eldritch.length} unknown`);
+    const threatTag = threats.length > 0 ? ` — ${threats.length} hostile${threats.length > 1 ? "s" : ""} tracking us` : "";
+    pushEntry(state, "terminal", threats.length > 0 ? "warning" : "info",
+      `Returns: ${parts.join(", ")}${threatTag}.`);
+  } else if (revealed.length === 0) {
+    pushEntry(state, "terminal", "info", "No contacts. Clear water.");
+  }
 }
 
 function cycleTarget(state: GameState) {
@@ -2224,6 +2327,7 @@ function damagePlayer(state: GameState, amount: number, cause: string, ending?: 
   state.player.hull = clamp(state.player.hull - effectiveAmount, 0, 100);
   pushEntry(state, "terminal", "alert", cause);
   setCue(state, "damage");
+  recordIncident(state, "damage", cause, cause, -Math.round(effectiveAmount));
 
   // Crew casualties from significant hits
   if (effectiveAmount > 2 && state.crewRoster.members.length > 0) {
@@ -2286,19 +2390,43 @@ function checkProximityAlert(state: GameState) {
 
   const PROX_ALERT_DIST = 18;
   const playerDI = depthIndex(state.player.depth);
+  let closest: Contact | null = null;
+  let closestDist = Infinity;
   for (const c of state.contacts) {
     if (!c.alive) continue;
     if (c.type === "obstacle" || c.type === "decoy") continue;
     const dist = distanceTo(state.player, c);
     const depthDelta = Math.abs(playerDI - depthIndex(c.depth));
-    if (dist < PROX_ALERT_DIST && depthDelta <= 1) {
-      setCue(state, "proximity-alert");
-      return; // one alert per tick cycle is enough
+    if (dist < PROX_ALERT_DIST && depthDelta <= 1 && dist < closestDist) {
+      closest = c;
+      closestDist = dist;
+    }
+  }
+  if (closest) {
+    setCue(state, "proximity-alert");
+    const brg = Math.round(bearingFrom(state.player, closest));
+    const typeLabel = closest.type === "submarine" || closest.type === "ambush-sub" || closest.type === "noisemaker-sub"
+      ? "submarine" : closest.type === "destroyer" || closest.type === "frigate" || closest.type === "hunter-killer"
+      ? "warship" : closest.type === "boat" ? "surface contact" : "contact";
+    const proxFlag = `proxAlert-${state.tick}`;
+    if (!state.sessionFlags[proxFlag]) {
+      state.sessionFlags[proxFlag] = true;
+      pushEntry(state, "terminal", "warning",
+        `Proximity: ${typeLabel} bearing ${brg}, range ${closestDist.toFixed(0)}. ${closest.aiState === "attack" || closest.aiState === "firing-solution" ? "HOSTILE — evade now." : "Close the distance or break away."}`);
     }
   }
 }
 
 function maybeAddNarration(state: GameState) {
+  // Artifact intel narration — fires once in the final zone
+  if (state.sessionFlags.artifactIntel && !state.sessionFlags.artifactIntelNarrated && state.tick > 5) {
+    state.sessionFlags.artifactIntelNarrated = true;
+    pushEntry(state, "terminal", "mystery",
+      "ORPHEUS has cross-referenced NOVEMBER-7's data with the signal source ahead. Corruption resistance improved.");
+    pushEntry(state, "terminal", "mystery",
+      "The recording contains acoustic countermeasures. ORPHEUS is deploying them passively — eldritch interference reduced by half.");
+  }
+
   if (state.player.battery < 35 && !state.sessionFlags.lowBattery) {
     state.sessionFlags.lowBattery = true;
     pushEntry(state, "terminal", "warning", "Battery below thirty-five. Sonar range and lock rate are degrading.");
@@ -2319,9 +2447,24 @@ function maybeAddNarration(state: GameState) {
     setCue(state, "warning");
   }
 
+  if (state.networkAlertLevel > 30 && !state.sessionFlags.networkAlertRising) {
+    state.sessionFlags.networkAlertRising = true;
+    pushEntry(state, "terminal", "info", "Network alert rising. The enemy knows something is here. Reduce your noise profile.");
+    recordIncident(state, "alert", "network", "Alert crossed 30 — enemy aware", Math.round(state.networkAlertLevel));
+  }
+
   if (state.networkAlertLevel > 50 && !state.sessionFlags.networkAlertHigh) {
     state.sessionFlags.networkAlertHigh = true;
-    pushEntry(state, "terminal", "warning", "Enemy network is active. Submarines are more aggressive. Stay quiet.");
+    pushEntry(state, "terminal", "warning", "Network alert HIGH. Patrols converging. Go quiet and change depth — they are sharing our position.");
+    setCue(state, "warning");
+    recordIncident(state, "alert", "network", "Alert crossed 50 — patrols converging", Math.round(state.networkAlertLevel));
+  }
+
+  if (state.networkAlertLevel > 75 && !state.sessionFlags.networkAlertCritical) {
+    state.sessionFlags.networkAlertCritical = true;
+    pushEntry(state, "terminal", "alert", "Network alert CRITICAL. All contacts coordinating. They have our track — evade at all costs.");
+    setCue(state, "warning");
+    recordIncident(state, "alert", "network", "Alert crossed 75 — coordinated pursuit", Math.round(state.networkAlertLevel));
   }
 
   // ─── Family-specific objective resolution ───
@@ -2337,38 +2480,9 @@ function maybeAddNarration(state: GameState) {
       transitionToExtraction(state);
     }
   } else if (obj.family === "silent-transit") {
-    // Transit: kills are optional. Can extract immediately. Alert ceiling is the fail threat.
-    if (state.phase === "hunting") {
-      // Check alert ceiling — corridor lockdown
-      if (obj.alertCeiling > 0 && state.networkAlertLevel >= obj.alertCeiling && !state.sessionFlags.corridorLockdown) {
-        state.sessionFlags.corridorLockdown = true;
-        pushEntry(state, "terminal", "alert", `Network alert has reached ${Math.round(state.networkAlertLevel)}. Corridor lockdown — all contacts converging on last known position.`);
-        setCue(state, "warning");
-        // All enemies go aggressive
-        for (const c of state.contacts) {
-          if (c.alive && c.type !== "obstacle" && c.type !== "decoy") {
-            c.alertLevel = 100;
-            c.aiState = "track";
-            c.lastKnownPlayerX = state.player.x;
-            c.lastKnownPlayerY = state.player.y;
-          }
-        }
-      }
-      // Transit narration based on alert level
-      if (state.networkAlertLevel > 30 && !state.sessionFlags.transitTense) {
-        state.sessionFlags.transitTense = true;
-        pushEntry(state, "terminal", "warning", "Network is tightening. Patrol intervals are shortening. Consider going quiet.");
-      }
-      if (state.networkAlertLevel > 50 && !state.sessionFlags.transitCritical) {
-        state.sessionFlags.transitCritical = true;
-        pushEntry(state, "terminal", "alert", "Network alert critical. One more noise spike and the corridor collapses.");
-      }
-    }
-    // Always allow extraction transition in transit missions (no kill requirement)
-    if (state.phase !== "extraction" && !state.sessionFlags.transitExtractionReady) {
-      state.sessionFlags.transitExtractionReady = true;
-      transitionToExtraction(state);
-    }
+    // Transit: stays in "hunting" phase the entire mission. No kill gate.
+    // The player wins by reaching extraction radius. Alert ceiling is the live threat.
+    resolveTransitObjective(state);
   } else if (obj.family === "recovery") {
     // Recovery: reach recovery site, hold position, then extract
     resolveRecoveryObjective(state);
@@ -2417,6 +2531,58 @@ function transitionToExtraction(state: GameState) {
   }
 }
 
+function resolveTransitObjective(state: GameState) {
+  const obj = state.objective;
+  if (state.phase === "complete" || state.phase === "failed") return;
+
+  // ─── Alert ceiling check (runs every tick, in any phase) ───
+  if (obj.alertCeiling > 0 && state.networkAlertLevel >= obj.alertCeiling && !state.sessionFlags.corridorLockdown) {
+    state.sessionFlags.corridorLockdown = true;
+    pushEntry(state, "terminal", "alert",
+      `Network alert has reached ${Math.round(state.networkAlertLevel)}. Corridor lockdown — all contacts converging on last known position.`);
+    setCue(state, "warning");
+    for (const c of state.contacts) {
+      if (c.alive && c.type !== "obstacle" && c.type !== "decoy") {
+        c.alertLevel = 100;
+        c.aiState = "track";
+        c.lastKnownPlayerX = state.player.x;
+        c.lastKnownPlayerY = state.player.y;
+      }
+    }
+  }
+
+  // ─── Progressive lockdown: after corridor lockdown, enemies re-acquire every 10 ticks ───
+  if (state.sessionFlags.corridorLockdown && state.tick % 10 === 0) {
+    for (const c of state.contacts) {
+      if (c.alive && c.type !== "obstacle" && c.type !== "decoy") {
+        c.alertLevel = clamp(c.alertLevel + 8, 0, 100);
+        c.lastKnownPlayerX = state.player.x;
+        c.lastKnownPlayerY = state.player.y;
+      }
+    }
+  }
+
+  // ─── Transit narration milestones ───
+  if (state.networkAlertLevel > 30 && !state.sessionFlags.transitTense) {
+    state.sessionFlags.transitTense = true;
+    pushEntry(state, "terminal", "warning", "Network is tightening. Patrol intervals are shortening. Consider going quiet.");
+  }
+  if (state.networkAlertLevel > 50 && !state.sessionFlags.transitCritical) {
+    state.sessionFlags.transitCritical = true;
+    pushEntry(state, "terminal", "alert", "Network alert critical. One more noise spike and the corridor collapses.");
+  }
+
+  // ─── Extraction: player reaches extraction radius directly ───
+  const distToExtract = distanceTo(state.player, state.objective.extraction);
+  if (distToExtract <= EXTRACTION_RADIUS) {
+    // Determine ending based on alert level at moment of extraction
+    const ending: EndingType = state.networkAlertLevel < 15
+      ? "ghost-extraction"
+      : "detected-extraction";
+    finishMission(state, "complete", ending);
+  }
+}
+
 function applyKillAlertPenalty(state: GameState, targetLabel: string) {
   if (state.objective.family === "silent-transit" && state.objective.killAlertPenalty > 0) {
     state.networkAlertLevel = clamp(
@@ -2458,25 +2624,25 @@ function resolveRecoveryObjective(state: GameState) {
       state.corruption = Math.min(100, state.corruption + obj.recoveryCorruptionPerTick);
     }
 
-    // Narration milestones during recovery
+    // Narration milestones during recovery — use zone's authored narrative if available
+    const narrativeSource = obj.recoveryNarrative.length > 0 ? obj.recoveryNarrative : [
+      "ORPHEUS is receiving. Signal is fragmented — the cadence is wrong.",
+      "The data contains acoustic signatures that do not match any known vessel class.",
+      "ORPHEUS has gone quiet. When asked, it says: 'I am reading something written for me.'",
+      "The crew can hear it now — a low vibration through the hull. Not mechanical.",
+      "ORPHEUS says the recording predates the wreck by centuries. That is not possible.",
+      "The signal is changing. It knows we are listening.",
+      "Recovery nearly complete. ORPHEUS has begun sealing retrieved data.",
+      "Recovery complete. ORPHEUS will not say what the last segment contains.",
+    ];
+    const milestoneCount = narrativeSource.length;
     const pct = obj.recoveryHoldTicks > 0 ? obj.recoveryProgress / obj.recoveryHoldTicks : 0;
-    const milestoneKey = `recoveryMilestone_${Math.floor(pct * 8)}`;
+    const milestoneKey = `recoveryMilestone_${Math.floor(pct * milestoneCount)}`;
     if (!state.sessionFlags[milestoneKey] && pct > 0) {
       state.sessionFlags[milestoneKey] = true;
-      // Use zone's recovery narrative if available (stored in session flag as zone data isn't directly accessible here)
-      const narrativeIndex = Math.floor(pct * 8) - 1;
-      const narrativeLines = [
-        "ORPHEUS is receiving. Signal is fragmented — the cadence is wrong.",
-        "The data contains acoustic signatures that do not match any known vessel class.",
-        "ORPHEUS has gone quiet. When asked, it says: 'I am reading something written for me.'",
-        "The crew can hear it now — a low vibration through the hull. Not mechanical.",
-        "ORPHEUS says the recording predates the wreck by centuries. That is not possible.",
-        "The signal is changing. It knows we are listening.",
-        "Recovery nearly complete. ORPHEUS has begun sealing retrieved data.",
-        "Recovery complete. ORPHEUS will not say what the last segment contains.",
-      ];
-      if (narrativeIndex >= 0 && narrativeIndex < narrativeLines.length) {
-        pushEntry(state, "terminal", "mystery", narrativeLines[narrativeIndex]);
+      const narrativeIndex = Math.floor(pct * milestoneCount) - 1;
+      if (narrativeIndex >= 0 && narrativeIndex < narrativeSource.length) {
+        pushEntry(state, "terminal", "mystery", narrativeSource[narrativeIndex]);
       }
     }
 
@@ -2558,6 +2724,9 @@ function resolveVictory(state: GameState) {
     return;
   }
 
+  // Silent-transit handles its own extraction in resolveTransitObjective — skip here
+  if (state.objective.family === "silent-transit") return;
+
   // When hunted, enemies converge on extraction point during the escape
   if (state.extractionHeat === "hunted" && state.tick % 15 === 0) {
     for (const c of state.contacts) {
@@ -2577,15 +2746,7 @@ function resolveVictory(state: GameState) {
 
   const distance = distanceTo(state.player, state.objective.extraction);
   if (distance <= EXTRACTION_RADIUS) {
-    const family = state.objective.family;
-
-    if (family === "silent-transit") {
-      // Ghost extraction if alert stayed very low, detected if network saw us
-      const ending: EndingType = state.networkAlertLevel < 15
-        ? "ghost-extraction"
-        : "detected-extraction";
-      finishMission(state, "complete", ending);
-    } else if (family === "recovery") {
+    if (state.objective.family === "recovery") {
       // Artifact secured if recovery was completed, lost if not
       const ending: EndingType = state.objective.recoveryComplete
         ? "artifact-secured"
@@ -3138,7 +3299,9 @@ function updateLeviathanAI(state: GameState, contact: Contact, dist: number) {
       damagePlayer(state, 25, "The Leviathan. The water itself is displacement. We are being ground between forces.", "consumed");
     }
     state.player.stress = clamp(state.player.stress + 5, 0, 100);
-    state.corruption = clamp(state.corruption + 0.5, 0, 100);
+    // Artifact intel halves corruption gain from eldritch contacts
+    const corruptionRate = state.sessionFlags.artifactIntel ? 0.25 : 0.5;
+    state.corruption = clamp(state.corruption + corruptionRate, 0, 100);
     setCue(state, "leviathan");
   } else if (dist < 50) {
     // Aura of dread
@@ -3564,6 +3727,7 @@ function fireTorpedoAdvanced(state: GameState) {
   const weaponQuality = state.crewRoster.members.length > 0 ? weaponsOrder.quality : 1;
   state.player.noise = clamp(state.player.noise + torpNoise + (1 - weaponQuality) * 10, 0, 100);
   setCue(state, "launch");
+  recordIncident(state, "fire", "player", `Torpedo fired at ${target.label}`);
 
   const torpTrailDuration = Math.max(3, Math.round(snapshot.distance / 12));
   const lockQuality = state.lockProgress;
@@ -3985,6 +4149,10 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
     next.unlockRecord.settings.muted = action.muted;
     return next;
   }
+  if (action.type === "SET_SETTINGS") {
+    next.unlockRecord.settings = { ...next.unlockRecord.settings, ...action.settings };
+    return next;
+  }
 
   if (action.type === "RESTART") {
     return createInitialState(action.seed ?? Date.now(), next.unlockRecord);
@@ -4015,6 +4183,7 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
       resolveHazards(next);
       maybeAddNarration(next);
       maybeAddAmbientNarration(next);
+      checkAndFireScenarioBeats(next, scenarioContext);
       {
         const crewRng = createRng(next.seed + next.tick * 97);
         checkCrewEvents(next, crewRng);
@@ -4044,6 +4213,16 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
       updateEnvironmentalFeatures(next);
       maybeForceMonsterSpawn(next);
       updateBehaviorTicks(next);
+      // Tutorial coaching hints (fires at most one per check, every 8 ticks)
+      if (next.sessionFlags.tutorialMode && next.tick % 8 === 0) {
+        const hints = checkTutorialHints(next);
+        for (const entry of hints.entries) {
+          next.transcript.push(entry);
+        }
+        for (const flag of hints.flags) {
+          next.sessionFlags[flag] = true;
+        }
+      }
       resolveVictory(next);
       resolveDepletion(next);
       return next;
@@ -4888,10 +5067,21 @@ export function missionStatus(state: GameState) {
     objectiveLine = `SUBS ${obj.subsDestroyed}/${obj.requiredSubs} | BOATS ${obj.boatsDestroyed}/${obj.requiredBoats}`;
   }
 
+  // Threat summary
+  const activeHostiles = state.contacts.filter((c) => c.alive && c.type !== "obstacle" && c.type !== "decoy");
+  const trackingUs = activeHostiles.filter((c) => c.aiState === "firing-solution" || c.aiState === "attack");
+  const incomingCount = state.incomingTorpedoes.filter((t) => !t.exploded).length + state.depthCharges.filter((d) => !d.exploded).length;
+  const threatParts: string[] = [];
+  if (activeHostiles.length > 0) threatParts.push(`${activeHostiles.length} contacts`);
+  if (trackingUs.length > 0) threatParts.push(`${trackingUs.length} tracking`);
+  if (incomingCount > 0) threatParts.push(`${incomingCount} incoming`);
+  const threatLine = threatParts.length > 0 ? threatParts.join(" | ") : "No threats";
+
   return {
     objectiveLine,
     extractionLine: `EXTRACT ${extractionRange.toFixed(1)} NM | BRG ${Math.round(
       bearingFrom(state.player, state.objective.extraction),
     )}${heatTag}`,
+    threatLine,
   };
 }

@@ -62,6 +62,7 @@ import {
   type TerminalSuggestion,
 } from "@/lib/game/terminal-system";
 import { CrewPanel } from "./CrewPanel";
+import { SettingsPanel } from "./SettingsPanel";
 
 const TICK_MS = 280;
 const MIN_WIDTH = 900;
@@ -732,6 +733,7 @@ function OpsPanel({
   stuckGauges,
   gaugeStatic,
   onUnstickGauge,
+  onOpenSettings,
   zoneName,
 }: {
   state: GameState;
@@ -748,6 +750,7 @@ function OpsPanel({
   stuckGauges: Record<string, string>;
   gaugeStatic: Set<string>;
   onUnstickGauge: (label: string) => void;
+  onOpenSettings: () => void;
   zoneName?: string;
 }) {
   const mission = missionStatus(state);
@@ -839,11 +842,13 @@ function OpsPanel({
 
   for (const entry of state.transcript) {
     let text = entry.text;
-    if (entry.speaker === "terminal" && corruption >= 40) {
-      text = corruptTerminalResponse(text, corruption, Math.random);
-    }
-    if (corruption >= 15) {
-      text = applyZalgoText(text, corruption, Math.random);
+    if (!state.unlockRecord.settings.softenCorruption) {
+      if (entry.speaker === "terminal" && corruption >= 40) {
+        text = corruptTerminalResponse(text, corruption, Math.random);
+      }
+      if (corruption >= 15) {
+        text = applyZalgoText(text, corruption, Math.random);
+      }
     }
 
     mergedEntries.push({
@@ -867,7 +872,7 @@ function OpsPanel({
           styles.refusalMsg;
 
         const speaker = e.type === "fourth-wall" ? "system" : "terminal";
-        const eText = corruption >= 15 ? applyZalgoText(e.text, corruption * 0.5, Math.random) : e.text;
+        const eText = corruption >= 15 && !state.unlockRecord.settings.softenCorruption ? applyZalgoText(e.text, corruption * 0.5, Math.random) : e.text;
 
         mergedEntries.push({
           key: e.id,
@@ -948,6 +953,19 @@ function OpsPanel({
           <div className={styles.missionLine}>
             <span>TGT</span> {summarizeTarget(state)}
           </div>
+          <div className={styles.missionLine}>
+            <span>THR</span> {mission.threatLine}
+          </div>
+          {state.incidents.length > 0 && (
+            <div className={styles.incidentFeed}>
+              {state.incidents.slice(-5).map((inc, i) => (
+                <div key={i} className={styles.incidentLine} data-category={inc.category}>
+                  [T{String(inc.tick).padStart(3, "0")}] {inc.category.toUpperCase().slice(0, 3)}: {inc.description}
+                  {inc.delta != null ? ` (${inc.delta > 0 ? "+" : ""}${inc.delta})` : ""}
+                </div>
+              ))}
+            </div>
+          )}
           {(state.phase === "complete" || state.phase === "failed") && (
             <div className={styles.endingBanner}>
               <strong>{state.phase === "complete" ? "MISSION ENDS" : "SIGNAL LOST"}</strong>
@@ -1053,6 +1071,9 @@ function OpsPanel({
                 >
                   Passive
                 </button>
+                <button type="button" className={styles.gearBtn} onClick={onOpenSettings} title="Settings">
+                  &#9881;
+                </button>
               </div>
             </div>
             <SuggestionBar suggestions={suggestions} onCommand={runTerminalCommand} />
@@ -1148,10 +1169,13 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
   const [input, setInput] = useState("");
   const [showDebug, setShowDebug] = useState(false);
   const [showMap, setShowMap] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [paused, setPaused] = useState(false);
   const hasLoadedUnlocks = useRef(false);
   const terminalRef = useRef<HTMLDivElement | null>(null);
   const envIntensity = computeEnvironmentIntensity(state);
-  const { playCue, ensureContext } = useAudioEngine(state.unlockRecord.settings.muted, state, isCampaign ? (campaignState.run?.corruption ?? 0) : 0, envIntensity);
+  const { playCue, ensureContext } = useAudioEngine(state.unlockRecord.settings.muted, state, isCampaign ? (campaignState.run?.corruption ?? 0) : 0, envIntensity, paused);
 
   // ─── Eldritch state ──────────────────────────────────────────────────────────
   const corruption = isCampaign ? (campaignState.run?.corruption ?? 0) : 0;
@@ -1187,8 +1211,9 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
   }, []);
 
   // ─── Eldritch tick effects ───────────────────────────────────────────────────
+  const softenCorruption = state.unlockRecord.settings.softenCorruption;
   const eldritchTick = useEffectEvent(() => {
-    if (corruption < 15) return;
+    if (corruption < 15 || softenCorruption) return;
     const sessionSec = (Date.now() - sessionStart.current) / 1000;
 
     // Self-awareness messages
@@ -1345,11 +1370,11 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
   const emitCue = useEffectEvent((cue: GameState["lastCue"]) => void playCue(cue));
 
   useEffect(() => {
-    // Don't tick if mission has ended (campaign reducer handles transitions)
-    if (state.phase === "complete" || state.phase === "failed") return;
+    // Don't tick if mission has ended or game is paused
+    if (state.phase === "complete" || state.phase === "failed" || paused) return;
     const id = window.setInterval(() => tick(), TICK_MS);
     return () => window.clearInterval(id);
-  }, [state.phase]);
+  }, [state.phase, paused]);
 
   useEffect(() => {
     emitCue(state.lastCue);
@@ -1373,7 +1398,32 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
 
     const key = event.key.toLowerCase();
 
-    if (key === "`") {
+    // Build reverse map: key → action name
+    const bindings = state.unlockRecord.settings.keyBindings;
+    const reverseMap: Record<string, string> = {};
+    for (const [action, boundKey] of Object.entries(bindings)) {
+      reverseMap[boundKey.toLowerCase()] = action;
+    }
+
+    const action = reverseMap[key];
+
+    if (key === "?" || (event.shiftKey && key === "/") || action === "help") {
+      setShowHelp((v) => !v);
+      return;
+    }
+
+    if (key === "escape" || action === "pause") {
+      if (showHelp) {
+        setShowHelp(false);
+      } else if (showSettings) {
+        setShowSettings(false);
+      } else {
+        setPaused((v) => !v);
+      }
+      return;
+    }
+
+    if (key === "`" || action === "map") {
       setShowMap((v) => !v);
       return;
     }
@@ -1383,74 +1433,70 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
       return;
     }
 
-    // TAB no longer toggles views — both radar and sonar camera are always visible
+    // Arrow keys are hardcoded fallbacks (not rebindable)
+    if (key === "arrowleft") { handleAction({ type: "TURN", delta: -12 }); return; }
+    if (key === "arrowright") { handleAction({ type: "TURN", delta: 12 }); return; }
+    if (key === "[") { handleAction({ type: "STEP_DEPTH", delta: -1 }); return; }
+    if (key === "]") { handleAction({ type: "STEP_DEPTH", delta: 1 }); return; }
 
-    switch (key) {
-      case "a":
-      case "arrowleft":
+    // Map bound action to game action
+    switch (action) {
+      case "turnLeft":
         handleAction({ type: "TURN", delta: -12 });
         break;
-      case "d":
-      case "arrowright":
+      case "turnRight":
         handleAction({ type: "TURN", delta: 12 });
         break;
-      case "1":
+      case "silent":
         handleAction({ type: "SET_SPEED", speed: "silent" });
         break;
-      case "2":
+      case "standard":
         handleAction({ type: "SET_SPEED", speed: "standard" });
         break;
-      case "3":
+      case "flank":
         handleAction({ type: "SET_SPEED", speed: "flank" });
         break;
-      case "[":
-        handleAction({ type: "STEP_DEPTH", delta: -1 });
-        break;
-      case "]":
-        handleAction({ type: "STEP_DEPTH", delta: 1 });
-        break;
-      case " ":
+      case "ping":
         event.preventDefault();
         handleAction({ type: "PING" });
         break;
-      case "l":
+      case "lock":
         handleAction({ type: "LOCK_TARGET" });
         break;
-      case "f":
+      case "fire":
         handleAction({ type: "FIRE" });
         break;
-      case "q":
+      case "quiet":
         handleAction({ type: "QUIET" });
         break;
-      case "g":
+      case "decoy":
         handleAction({ type: "DEPLOY_DECOY" });
         break;
-      case "b":
+      case "bottomSit":
         handleAction({ type: "BOTTOM_SIT" });
         break;
-      case "e":
+      case "emergencyBlow":
         handleAction({ type: "EMERGENCY_BLOW" });
         break;
-      case "k":
+      case "knuckle":
         handleAction({ type: "KNUCKLE_TURN" });
         break;
-      case "p":
+      case "passiveSonar":
         handleAction({ type: "TOGGLE_PASSIVE_SONAR" });
         break;
-      case "n":
-        handleAction({ type: "FIRE_NOISEMAKER" });
-        break;
-      case "r":
-        if (isCampaign) {
-          // In campaign mode, R returns to title after mission ends
-          if (state.phase === "complete" || state.phase === "failed") {
-            onCampaignAction({ type: "RETURN_TO_TITLE" });
-          }
-        } else {
-          handleAction({ type: "RESTART" });
-        }
-        break;
       default:
+        // Handle non-rebindable keys
+        if (key === "n") {
+          handleAction({ type: "FIRE_NOISEMAKER" });
+        } else if (key === "r") {
+          if (isCampaign) {
+            if (state.phase === "complete" || state.phase === "failed") {
+              onCampaignAction({ type: "RETURN_TO_TITLE" });
+            }
+          } else {
+            handleAction({ type: "RESTART" });
+          }
+        }
         break;
     }
   });
@@ -1465,7 +1511,7 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
     void ensureContext();
 
     // Command refusal at high corruption
-    if (shouldRefuseCommand(corruption, Math.random)) {
+    if (!softenCorruption && shouldRefuseCommand(corruption, Math.random)) {
       const refusal = generateRefusalResponse(corruption, Math.random);
       setEldritchEntries((prev) => [...prev, {
         id: nextEldritchId(),
@@ -1498,7 +1544,12 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
   })();
 
   return (
-    <main className={styles.pageShell}>
+    <main
+      className={styles.pageShell}
+      style={{ "--text-scale": state.unlockRecord.settings.textScale } as React.CSSProperties}
+      data-high-contrast={state.unlockRecord.settings.highContrast || undefined}
+      data-reduce-motion={state.unlockRecord.settings.reduceMotion || undefined}
+    >
       <div className={styles.backgroundGlow} />
 
       {/* Too-small guard */}
@@ -1582,6 +1633,7 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
             stuckGauges={stuckGauges}
             gaugeStatic={gaugeStatic}
             onUnstickGauge={handleUnstickGauge}
+            onOpenSettings={() => setShowSettings(true)}
             zoneName={isCampaign && campaignState.run?.currentZoneId
               ? getZoneTemplate(campaignState.run.currentZoneId).name
               : undefined}
@@ -1608,6 +1660,67 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
           </div>
           <pre className={styles.debugMap}>{renderDebugMap(state)}</pre>
         </div>
+      )}
+
+      {/* Pause overlay */}
+      {paused && state.phase !== "complete" && state.phase !== "failed" && (
+        <div className={styles.pauseOverlay}>
+          <div className={styles.pauseText}>PAUSED</div>
+          <div className={styles.pauseHint}>Press Escape to resume</div>
+        </div>
+      )}
+
+      {/* Help overlay — toggle with ? */}
+      {showHelp && (
+        <div className={styles.helpOverlay} onClick={() => setShowHelp(false)}>
+          <div className={styles.helpPanel} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.helpHeader}>
+              <span>Controls Reference</span>
+              <button type="button" className={styles.helpClose} onClick={() => setShowHelp(false)}>ESC</button>
+            </div>
+            <div className={styles.helpColumns}>
+              <div className={styles.helpSection}>
+                <div className={styles.helpSectionTitle}>Navigation</div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>A / D</span><span>Turn left / right</span></div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>1 / 2 / 3</span><span>Silent / Standard / Flank</span></div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>[ / ]</span><span>Depth up / down</span></div>
+              </div>
+              <div className={styles.helpSection}>
+                <div className={styles.helpSectionTitle}>Combat</div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>Space</span><span>Sonar ping</span></div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>L</span><span>Lock target</span></div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>F</span><span>Fire torpedo</span></div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>P</span><span>Passive sonar</span></div>
+              </div>
+              <div className={styles.helpSection}>
+                <div className={styles.helpSectionTitle}>Defence</div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>Q</span><span>Quiet running</span></div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>G</span><span>Deploy decoy</span></div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>N</span><span>Fire noisemaker</span></div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>K</span><span>Knuckle turn</span></div>
+              </div>
+              <div className={styles.helpSection}>
+                <div className={styles.helpSectionTitle}>Special</div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>B</span><span>Bottom sit</span></div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>E</span><span>Emergency blow</span></div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>Tab</span><span>Autocomplete</span></div>
+                <div className={styles.helpRow}><span className={styles.helpKey}>?</span><span>Toggle this help</span></div>
+              </div>
+            </div>
+            <div className={styles.helpFooter}>
+              Type commands in the terminal: <strong>ping</strong>, <strong>lock</strong>, <strong>fire</strong>, <strong>quiet</strong>, <strong>status</strong>, <strong>crew</strong>, <strong>help</strong>, <strong>topics</strong>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Settings overlay */}
+      {showSettings && (
+        <SettingsPanel
+          settings={state.unlockRecord.settings}
+          onUpdate={(partial) => dispatchGameAction({ type: "SET_SETTINGS", settings: partial })}
+          onClose={() => setShowSettings(false)}
+        />
       )}
     </main>
   );

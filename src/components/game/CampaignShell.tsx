@@ -233,7 +233,7 @@ function CampaignMap({
 
   // Group zones by tier for display
   const allZoneIds = Object.keys(ZONE_TEMPLATES);
-  const tiers = [1, 2, 3, 4, 5];
+  const tiers = [0, 1, 2, 3, 4, 5];
 
   const selectedZone = run.currentZoneId
     ? getZoneTemplate(run.currentZoneId)
@@ -244,7 +244,7 @@ function CampaignMap({
       <div className={styles.panelHeader}>
         <span>Campaign Map</span>
         <span className={styles.panelHeaderRight}>
-          Zone {run.zoneDepth + 1} / 8
+          Zone {run.zoneDepth + 1} / 9
         </span>
       </div>
 
@@ -277,7 +277,7 @@ function CampaignMap({
               .filter((z) => z.tier === tier);
             if (zonesInTier.length === 0) return null;
 
-            const tierLabels = ["I — Patrol", "II — Engagement", "III — Descent", "IV — The Deep", "V — Terminus"];
+            const tierLabels = ["0 — Training", "I — Patrol", "II — Engagement", "III — Descent", "IV — The Deep", "V — Terminus"];
 
             return (
               <div key={tier}>
@@ -308,9 +308,13 @@ function CampaignMap({
                         </div>
                         {!isLocked && (
                           <div className={styles.zoneDesc}>
-                            {zone.corruptionGain > 0 ? `+${zone.corruptionGain} corruption` : "Standard ops"}
-                            {" · "}
-                            {zone.monsterPresence !== "none" ? "Hostile fauna" : "Clear waters"}
+                            {zone.routeHint ?? (
+                              <>
+                                {zone.corruptionGain > 0 ? `+${zone.corruptionGain} corruption` : "Standard ops"}
+                                {" · "}
+                                {zone.monsterPresence !== "none" ? "Hostile fauna" : "Clear waters"}
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
@@ -332,6 +336,46 @@ function CampaignMap({
             ))}
           </div>
         )}
+
+        {/* Route consequences — show active modifiers before Deploy */}
+        {selectedZone && run.routeConsequences && (() => {
+          const rc = run.routeConsequences;
+          const family = selectedZone.familyConfig?.family ?? "patrol-hunt";
+          const isFinal = run.currentZoneId === run.zoneGraph.finalZone;
+          const tags: { label: string; style: string }[] = [];
+
+          if (rc.corridorBurned && family === "silent-transit") {
+            tags.push({ label: "Corridor burned: +15 starting alert", style: styles.consequenceTagDanger });
+          }
+          if (rc.corridorBurned && family !== "silent-transit") {
+            tags.push({ label: "Corridor burned: enemy patrols tighter", style: styles.consequenceTagWarn });
+          }
+          if (rc.ghostRunCount > 0) {
+            tags.push({ label: `Ghost streak ×${rc.ghostRunCount}: crew morale +${rc.ghostRunCount * 8}`, style: styles.consequenceTagGood });
+          }
+          if (rc.totalKills >= 8) {
+            tags.push({ label: `High kill count (${rc.totalKills}): enemies start alert +10`, style: styles.consequenceTagWarn });
+          }
+          if (rc.artifactRecovered && isFinal) {
+            tags.push({ label: "ORPHEUS intel: corruption resistance active", style: styles.consequenceTagMystery });
+          }
+          if (rc.artifactRecovered && !isFinal) {
+            tags.push({ label: "November-7 data recovered", style: styles.consequenceTagMystery });
+          }
+          if (rc.cleanZoneStreak >= 2) {
+            tags.push({ label: `Clean zone streak ×${rc.cleanZoneStreak}: better recruits`, style: styles.consequenceTagGood });
+          }
+
+          if (tags.length === 0) return null;
+
+          return (
+            <div className={styles.consequenceList}>
+              {tags.map((tag, i) => (
+                <span key={i} className={tag.style}>{tag.label}</span>
+              ))}
+            </div>
+          );
+        })()}
       </div>
 
       <div className={styles.panelFooter}>
@@ -581,14 +625,28 @@ function DebriefScreen({
 }) {
   const debrief = state.lastDebrief!;
 
+  const familyLabel =
+    debrief.family === "silent-transit" ? "Stealth Transit"
+    : debrief.family === "recovery" ? "Recovery Operation"
+    : "Combat Patrol";
+
   return (
     <div className={styles.panel}>
       <div className={styles.panelHeader}>
         <span>Mission Debrief — {debrief.zoneName}</span>
-        <span className={styles.panelHeaderRight}>Zone Complete</span>
+        <span className={styles.panelHeaderRight}>{familyLabel}</span>
       </div>
 
       <div className={styles.panelBody}>
+        {/* Narrative lines — the authored mission story */}
+        {debrief.narrativeLines.length > 0 && (
+          <div className={styles.briefing}>
+            {debrief.narrativeLines.map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
+          </div>
+        )}
+
         <div className={styles.debriefGrid}>
           <div className={styles.debriefItem}>
             <span>Submarines</span>
@@ -621,6 +679,14 @@ function DebriefScreen({
           +{debrief.salvageEarned}
         </div>
 
+        {/* Family bonus/penalty */}
+        {debrief.familyBonusSalvage !== 0 && (
+          <div className={styles.salvageTotal} style={{ opacity: 0.8 }}>
+            <span>{debrief.familyBonusLabel}</span>
+            {debrief.familyBonusSalvage > 0 ? "+" : ""}{debrief.familyBonusSalvage}
+          </div>
+        )}
+
         {/* Crew casualties */}
         {(debrief.crewLost.length > 0 || debrief.crewInjured.length > 0) && (
           <div className={styles.crewDebrief}>
@@ -634,6 +700,16 @@ function DebriefScreen({
                 Injured: {debrief.crewInjured.join(", ")}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Post-mission coaching */}
+        {debrief.coachingLines.length > 0 && (
+          <div className={styles.coaching}>
+            <div className={styles.coachingHeader}>ORPHEUS Analysis</div>
+            {debrief.coachingLines.map((line, i) => (
+              <p key={i} className={styles.coachingLine}>{line}</p>
+            ))}
           </div>
         )}
       </div>
@@ -664,29 +740,69 @@ function GameOverScreen({
   const debrief = state.lastDebrief;
   const run = state.run;
 
+  // Use authored narrative lines if available, fall back to generic
+  const narrativeLines = debrief?.narrativeLines ?? [];
+  const hasNarrative = narrativeLines.length > 0;
+
+  // Epitaph based on how far the run got
+  const depth = run?.completedZones.length ?? 0;
+  const epitaph =
+    depth === 0 ? "The first patrol claimed another boat."
+    : depth <= 2 ? "The run ended before the ocean showed its real face."
+    : depth <= 4 ? "Deep enough to learn what hides down here. Not deep enough to survive it."
+    : depth <= 6 ? "The crew made it further than most. The Lattice remembers."
+    : "Almost. The signal was within reach.";
+
   return (
     <div className={styles.panel}>
       <div className={styles.panelHeader}>
         <span>Signal Lost</span>
-        <span className={styles.panelHeaderRight}>Run Ended</span>
+        <span className={styles.panelHeaderRight}>
+          {debrief?.zoneName ?? "Run Ended"}
+        </span>
       </div>
 
       <div className={styles.panelBody}>
         <div className={styles.endingBlock}>
-          <div className={styles.endingTitleFail}>Mission Failed</div>
+          <div className={styles.endingTitleFail}>
+            {debrief?.ending === "consumed" ? "Contact Lost"
+            : debrief?.ending === "depleted" ? "Power Failure"
+            : "Hull Breach"}
+          </div>
+        </div>
+
+        {hasNarrative ? (
+          <div className={styles.endingNarrativeFail}>
+            {narrativeLines.map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
+          </div>
+        ) : (
           <div className={styles.endingDesc}>
             {debrief?.ending === "destroyed" && "Critical hull breach. The ocean reclaimed its territory."}
             {debrief?.ending === "consumed" && "Contact with vessel lost inside unidentified mass. No wreckage recovered."}
             {debrief?.ending === "depleted" && "Battery collapse. The vessel drifts in silence now."}
             {!debrief?.ending && "The sea keeps its secrets."}
           </div>
-        </div>
+        )}
+
+        <div className={styles.endingEpitaph}>{epitaph}</div>
+
+        {/* Post-failure coaching */}
+        {debrief?.coachingLines && debrief.coachingLines.length > 0 && (
+          <div className={styles.coaching}>
+            <div className={styles.coachingHeader}>ORPHEUS Analysis</div>
+            {debrief.coachingLines.map((line, i) => (
+              <p key={i} className={styles.coachingLine}>{line}</p>
+            ))}
+          </div>
+        )}
 
         {run && (
           <div className={styles.statsRow}>
             <div className={styles.stat}>
               <span className={styles.statLabel}>Zones Completed</span>
-              <span className={styles.statValue}>{run.completedZones.length} / 8</span>
+              <span className={styles.statValue}>{run.completedZones.length} / 9</span>
             </div>
             <div className={styles.stat}>
               <span className={styles.statLabel}>Total Salvage</span>
@@ -695,6 +811,10 @@ function GameOverScreen({
             <div className={styles.stat}>
               <span className={styles.statLabel}>Corruption</span>
               <span className={styles.statValue}>{Math.round(run.corruption)}%</span>
+            </div>
+            <div className={styles.stat}>
+              <span className={styles.statLabel}>Crew Lost</span>
+              <span className={styles.statValue}>{run.crewLostTotal}</span>
             </div>
           </div>
         )}
@@ -724,15 +844,58 @@ function VictoryScreen({
   onAction: (a: CampaignAction) => void;
 }) {
   const run = state.run;
+  const debrief = state.lastDebrief;
   const corruption = run?.corruption ?? 0;
   const loreCount = state.unlockRecord.lore.length;
+  const rc = run?.routeConsequences;
 
-  // Ending text varies based on final corruption level
-  const endingText = corruption >= 80
-    ? "The Choir is silent. But your hull sings their frequency now. The corruption has rewritten something fundamental. You surface, but the crew speaks in harmonics."
-    : corruption >= 50
-    ? "The Choir is silent. The corruption fades slowly, like a dream you can't quite shake. You'll hear them in the deep water for years. But you survived."
-    : "The Choir is silent. Clean extraction. The ocean is just an ocean again. For now.";
+  // Ending text varies based on corruption + route consequences
+  const hasArtifact = rc?.artifactRecovered ?? false;
+  const ghostRuns = rc?.ghostRunCount ?? 0;
+  const crewLost = run?.crewLostTotal ?? 0;
+
+  const endingTitle =
+    corruption >= 80 ? "Frequency Shift"
+    : corruption >= 50 ? "Scarred Extraction"
+    : hasArtifact ? "Full Recovery"
+    : "Clean Extraction";
+
+  const endingLines: string[] = [];
+
+  if (corruption >= 80) {
+    endingLines.push(
+      "The Choir is silent. But your hull sings their frequency now.",
+      "The corruption has rewritten something fundamental. You surface, but the crew speaks in harmonics.",
+      hasArtifact
+        ? "ORPHEUS kept a copy of the NOVEMBER-7 data. It says the recording was always meant for it."
+        : "Whatever the Lattice was transmitting, it found a receiver. You were not the intended audience.",
+    );
+  } else if (corruption >= 50) {
+    endingLines.push(
+      "The Choir is silent. The corruption fades slowly, like a dream you cannot shake.",
+      crewLost > 3
+        ? `${crewLost} names that will not surface with the boat. The deep keeps its own crew.`
+        : "You will hear them in the deep water for years. But you survived.",
+      hasArtifact
+        ? "ORPHEUS sealed the NOVEMBER-7 data. The recording changes the next war — if anyone believes it."
+        : "The Lattice remains. You passed through it, but it is not finished.",
+    );
+  } else {
+    endingLines.push(
+      "The Choir is silent. Clean extraction. The ocean is just an ocean again. For now.",
+      ghostRuns >= 3
+        ? `${ghostRuns} ghost transits. The enemy never confirmed you were there. A campaign fought in negative space.`
+        : crewLost === 0
+        ? "Full crew complement. Every name that went down came back up."
+        : `The boat surfaces with ${crewLost} fewer than it carried down. The sea extracts its toll.`,
+      hasArtifact
+        ? "NOVEMBER-7's black box is in ORPHEUS custody. Whatever it contains will rewrite the mission parameters for every boat that follows."
+        : "The signal source is neutralized. The intelligence gap remains. Someone else will have to go back for NOVEMBER-7.",
+    );
+  }
+
+  // Use authored debrief narrative from final zone if available
+  const narrativeLines = debrief?.narrativeLines ?? [];
 
   return (
     <div className={styles.panel}>
@@ -743,10 +906,21 @@ function VictoryScreen({
 
       <div className={styles.panelBody}>
         <div className={styles.endingBlock}>
-          <div className={styles.endingTitleWin}>Mission Complete</div>
-          <div className={styles.endingDesc}>
-            {endingText}
+          <div className={styles.endingTitleWin}>{endingTitle}</div>
+        </div>
+
+        {narrativeLines.length > 0 && (
+          <div className={styles.endingNarrative}>
+            {narrativeLines.map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
           </div>
+        )}
+
+        <div className={styles.endingNarrative}>
+          {endingLines.map((line, i) => (
+            <p key={i}>{line}</p>
+          ))}
         </div>
 
         {run && (
@@ -764,6 +938,10 @@ function VictoryScreen({
               <span className={styles.statValue}>{Math.round(corruption)}%</span>
             </div>
             <div className={styles.stat}>
+              <span className={styles.statLabel}>Crew Lost</span>
+              <span className={styles.statValue}>{run.crewLostTotal}</span>
+            </div>
+            <div className={styles.stat}>
               <span className={styles.statLabel}>Lore Found</span>
               <span className={styles.statValue}>{loreCount}</span>
             </div>
@@ -771,6 +949,27 @@ function VictoryScreen({
               <span className={styles.statLabel}>Endings Seen</span>
               <span className={styles.statValue}>{state.unlockRecord.endings.length}</span>
             </div>
+          </div>
+        )}
+
+        {/* Route consequence summary — what kind of captain were you? */}
+        {rc && (
+          <div className={styles.consequenceList}>
+            {rc.ghostRunCount > 0 && (
+              <span className={styles.consequenceTagGood}>Ghost Runs: {rc.ghostRunCount}</span>
+            )}
+            {rc.corridorBurned && (
+              <span className={styles.consequenceTagWarn}>Corridor Burned</span>
+            )}
+            {rc.artifactRecovered && (
+              <span className={styles.consequenceTagMystery}>NOVEMBER-7 Recovered</span>
+            )}
+            {rc.totalKills >= 12 && (
+              <span className={styles.consequenceTagDanger}>High Kill Count: {rc.totalKills}</span>
+            )}
+            {rc.cleanZoneStreak >= 3 && (
+              <span className={styles.consequenceTagGood}>Clean Streak: {rc.cleanZoneStreak}</span>
+            )}
           </div>
         )}
       </div>

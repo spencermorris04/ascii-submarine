@@ -73,6 +73,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
       recoveryProgress: 0,
       recoveryComplete: false,
       recoveryCorruptionPerTick: 0,
+      recoveryNarrative: [],
     },
     transcript: [],
     targetId: null,
@@ -83,7 +84,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     recentPing: 0,
     compromised: false,
     ending: null,
-    unlockRecord: { lore: [], endings: [], settings: { muted: false } },
+    unlockRecord: { lore: [], endings: [], settings: { muted: false, textScale: 1.0, highContrast: false, reduceMotion: false, softenCorruption: false, keyBindings: {} } },
     responseMemory: {},
     sessionFlags: {},
     lastCue: null,
@@ -109,6 +110,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     noiseClouds: [],
     directionalAlerts: [],
     highTensionTicks: 0,
+    incidents: [],
     ...overrides,
   };
 }

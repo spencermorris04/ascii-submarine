@@ -52,6 +52,8 @@ function createRun(seed: number): RunState {
     recruitPool: generateRecruitPool(rng, 1),
     crewLostTotal: 0,
     routeConsequences: { ...DEFAULT_ROUTE_CONSEQUENCES },
+    contentConsequences: { enemyAdapted: false, crewMemorialized: false, decodedArtifact: false, eliteRecruitUnlocked: false },
+    deadCrewNames: [],
   };
 }
 
@@ -126,6 +128,11 @@ export function campaignReducer(
       mission.crewRoster = createCrewRoster(state.run.crew.map((c) => ({ ...c })));
       mission.stationEfficiency = computeStationEfficiency(mission.crewRoster);
 
+      // Tutorial mode flag for training-ops zone
+      if (state.run.currentZoneId === "training-ops") {
+        mission.sessionFlags.tutorialMode = true;
+      }
+
       // ─── Apply route consequences ───
       const rc = state.run.routeConsequences;
 
@@ -155,6 +162,52 @@ export function campaignReducer(
       }
 
       // Clean zone streak: better recruit quality (handled in recruit pool generation)
+
+      // ─── Bridge route + content consequences as session flags for scenario beat routeGate ───
+      if (rc.corridorBurned) mission.sessionFlags["rc:corridorBurned"] = true;
+      if (rc.artifactRecovered) mission.sessionFlags["rc:artifactRecovered"] = true;
+      if (rc.ghostRunCount > 0) mission.sessionFlags["rc:ghostRunCount"] = true;
+      if (rc.totalKills > 0) mission.sessionFlags["rc:totalKills"] = true;
+      const cc = state.run.contentConsequences;
+      if (cc.enemyAdapted) mission.sessionFlags["rc:enemyAdapted"] = true;
+      if (cc.crewMemorialized) mission.sessionFlags["rc:crewMemorialized"] = true;
+      if (cc.decodedArtifact) mission.sessionFlags["rc:decodedArtifact"] = true;
+      if (cc.eliteRecruitUnlocked) mission.sessionFlags["rc:eliteRecruitUnlocked"] = true;
+
+      // ─── Inject route consequence briefing lines into transcript ───
+      const consequenceLines: { text: string; tone: "info" | "warning" | "mystery" }[] = [];
+
+      if (rc.corridorBurned && mission.objective.family === "silent-transit") {
+        consequenceLines.push({ text: "ORPHEUS: The corridor is burned from your last transit. Enemy patrols have tightened — starting alert elevated.", tone: "warning" });
+      }
+      if (rc.corridorBurned && mission.objective.family !== "silent-transit") {
+        consequenceLines.push({ text: "ORPHEUS: Your earlier transit was detected. Enemy patrol patterns have adapted across all sectors.", tone: "info" });
+      }
+      if (rc.ghostRunCount >= 2) {
+        consequenceLines.push({ text: `ORPHEUS: ${rc.ghostRunCount} ghost transits on record. The crew's confidence is high — morale boosted.`, tone: "info" });
+      }
+      if (rc.totalKills >= 8) {
+        consequenceLines.push({ text: `ORPHEUS: High kill count across prior zones (${rc.totalKills}). The enemy is prepared — network starts alert.`, tone: "warning" });
+      }
+      if (rc.artifactRecovered && state.run.currentZoneId !== state.run.zoneGraph.finalZone) {
+        consequenceLines.push({ text: "ORPHEUS: NOVEMBER-7 data is aboard. The recording is still being decoded — fragments suggest the Lattice is older than human navigation.", tone: "mystery" });
+      }
+      if (rc.cleanZoneStreak >= 3) {
+        consequenceLines.push({ text: `ORPHEUS: ${rc.cleanZoneStreak} zones without crew loss. Word is spreading — better recruits are volunteering.`, tone: "info" });
+      }
+      if (state.run.crewLostTotal >= 3) {
+        consequenceLines.push({ text: `ORPHEUS: ${state.run.crewLostTotal} crew lost this campaign. The boat remembers every name.`, tone: "mystery" });
+      }
+
+      for (const line of consequenceLines) {
+        mission.transcript.push({
+          id: `consequence-${mission.transcript.length}`,
+          speaker: "terminal",
+          text: line.text,
+          tone: line.tone,
+          tick: 0,
+        });
+      }
 
       return {
         ...state,
@@ -211,6 +264,34 @@ export function campaignReducer(
           ghostRunCount: prevRC.ghostRunCount + (debrief.ending === "ghost-extraction" ? 1 : 0),
         };
 
+        // ─── Update content consequences ───
+        const prevCC = state.run.contentConsequences;
+        const updatedCC = {
+          enemyAdapted: prevCC.enemyAdapted || updatedRC.totalKills > 10,
+          crewMemorialized: prevCC.crewMemorialized || hadCrewLoss,
+          decodedArtifact: prevCC.decodedArtifact || (updatedRC.artifactRecovered && state.run.completedZones.length >= 3),
+          eliteRecruitUnlocked: prevCC.eliteRecruitUnlocked || updatedRC.cleanZoneStreak >= 3,
+        };
+
+        // Track dead crew names for memorial references
+        const newDeadNames = postMissionCrew
+          .filter((m) => !m.alive)
+          .filter((m) => !state.run!.deadCrewNames.includes(m.name))
+          .map((m) => m.name);
+        const updatedDeadCrewNames = [...state.run.deadCrewNames, ...newDeadNames];
+
+        // Update crew history: increment zonesServed, record dead comrades
+        for (const m of postMissionCrew) {
+          if (m.alive) {
+            m.history.zonesServed++;
+            for (const deadName of newDeadNames) {
+              if (!m.history.deadComrades.includes(deadName)) {
+                m.history.deadComrades.push(deadName);
+              }
+            }
+          }
+        }
+
         // Better recruits for clean zone streaks
         const recruitBonus = updatedRC.cleanZoneStreak >= 3 ? 3 : updatedRC.cleanZoneStreak >= 2 ? 2 : 1;
 
@@ -224,6 +305,8 @@ export function campaignReducer(
           crewLostTotal: state.run.crewLostTotal + Math.max(0, newDeaths),
           recruitPool: generateRecruitPool(rng, zone.tier, recruitBonus),
           routeConsequences: updatedRC,
+          contentConsequences: updatedCC,
+          deadCrewNames: updatedDeadCrewNames,
         };
 
         // Check if this was the final zone

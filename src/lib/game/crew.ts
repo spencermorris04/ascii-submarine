@@ -120,6 +120,7 @@ export function createCrewMember(
     alive: overrides?.alive ?? true,
     ticksSinceRest: overrides?.ticksSinceRest ?? 0,
     ticksInSickbay: overrides?.ticksInSickbay ?? 0,
+    history: overrides?.history ?? { scars: [], commendations: [], deadComrades: [], zonesServed: 0 },
   };
 }
 
@@ -543,8 +544,14 @@ export function applyCrewDamage(
       return;
     }
 
+    const prevInjury = member.injury;
     member.injury = clamp(member.injury + severity, 0, 100);
     member.morale = clamp(member.morale - Math.max(6, severity * 0.4), 0, 100);
+    // Record scar for newly-injured crew
+    if (prevInjury === 0 && member.injury > 0) {
+      const zoneId = Object.keys(state.sessionFlags).find((k) => k.startsWith("zone:"))?.slice(5) ?? "unknown";
+      member.history.scars.push({ zoneId, description: "Injured during hull damage" });
+    }
     if (member.injury > 55 && member.station !== "sickbay") {
       member.station = null;
     }

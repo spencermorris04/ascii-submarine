@@ -203,6 +203,317 @@ const EVENTS: EventTemplate[] = [
       };
     },
   },
+  // ─── Step 4: Tactical crew consequences ──────────────────────────────────
+
+  {
+    id: "panic-at-depth",
+    check: (state, rng) => {
+      void rng;
+      if (state.player.depth !== "abyss") return null;
+      const panicked = state.crewRoster.members.find(
+        (m) => m.alive && m.station !== null && m.morale < 30 && !m.trait.includes("deep-diver"),
+      );
+      if (!panicked) return null;
+
+      return {
+        id: "panic-at-depth",
+        crewId: panicked.id,
+        text: `${panicked.name} is losing it. The pressure at this depth is more than they can take. They're begging to surface.`,
+        tick: state.tick,
+        urgent: true,
+        options: [
+          {
+            label: "Surface one band — save their nerve",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "MODIFY_CREW", crewId: panicked.id, morale: 15, fatigue: -5 },
+                { type: "MODIFY_GLOBAL", noise: 12, stress: -5 },
+              ],
+            },
+          },
+          {
+            label: "Order them to hold",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "MODIFY_CREW", crewId: panicked.id, morale: -15, fatigue: 10, injury: 5 },
+                { type: "MODIFY_GLOBAL", stress: 8 },
+              ],
+            },
+          },
+        ],
+      };
+    },
+  },
+  {
+    id: "heroic-sacrifice",
+    check: (state, rng) => {
+      void rng;
+      if (state.player.hull > 25) return null;
+      const hero = state.crewRoster.members.find(
+        (m) => m.alive && m.morale > 70 && m.skill > 60 && (m.trait === "veteran" || m.trait === "steady"),
+      );
+      if (!hero) return null;
+
+      return {
+        id: "heroic-sacrifice",
+        crewId: hero.id,
+        text: `${hero.name} volunteers to seal the forward compartment manually. It will save the boat — but they won't make it back.`,
+        tick: state.tick,
+        urgent: true,
+        options: [
+          {
+            label: "Let them go",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "KILL_CREW", crewId: hero.id },
+                { type: "MODIFY_GLOBAL", hull: 20, stress: -10, damageControl: -25 },
+              ],
+            },
+          },
+          {
+            label: "No one dies today",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "MODIFY_CREW", crewId: hero.id, morale: 10 },
+                { type: "MODIFY_GLOBAL", stress: 5 },
+              ],
+            },
+          },
+        ],
+      };
+    },
+  },
+  {
+    id: "crew-mutiny-threat",
+    check: (state, rng) => {
+      void rng;
+      const angry = state.crewRoster.members.filter(
+        (m) => m.alive && m.morale < 20,
+      );
+      if (angry.length < 2) return null;
+      const leader = angry.sort((a, b) => a.morale - b.morale)[0];
+
+      return {
+        id: "crew-mutiny-threat",
+        crewId: leader.id,
+        text: `${leader.name} and ${angry.length - 1} other${angry.length > 2 ? "s" : ""} are refusing orders. They want to surface. Now.`,
+        tick: state.tick,
+        urgent: true,
+        options: [
+          {
+            label: "Hear them out — reduce aggression",
+            effect: {
+              type: "COMPOSITE",
+              effects: angry.map((m) => ({
+                type: "MODIFY_CREW" as const,
+                crewId: m.id,
+                morale: 12,
+                fatigue: -5,
+              })),
+            },
+          },
+          {
+            label: "This boat has one captain",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                ...angry.map((m) => ({
+                  type: "MODIFY_CREW" as const,
+                  crewId: m.id,
+                  morale: -8,
+                })),
+                { type: "MODIFY_GLOBAL", commandHeat: 15, stress: 6 },
+              ],
+            },
+          },
+        ],
+      };
+    },
+  },
+  {
+    id: "torpedo-room-fire",
+    check: (state, rng) => {
+      void rng;
+      if (state.player.hull > 50) return null;
+      if (state.player.torpedoes <= 0) return null;
+      const weapons = state.crewRoster.members.find(
+        (m) => m.alive && m.station === "torpedo",
+      );
+      const fallback = state.crewRoster.members.find((m) => m.alive) ?? null;
+      const crew = weapons ?? fallback;
+      if (!crew) return null;
+
+      return {
+        id: "torpedo-room-fire",
+        crewId: crew.id,
+        text: `Fire in the torpedo room. One warhead is cooking off. ${crew.name} can flood the compartment or try to save the ordnance.`,
+        tick: state.tick,
+        urgent: true,
+        options: [
+          {
+            label: "Flood it — lose the torpedoes",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "MODIFY_CREW", crewId: crew.id, fatigue: 8, morale: 5 },
+                { type: "MODIFY_GLOBAL", hull: 5, stress: -5, damageControl: -10 },
+              ],
+            },
+          },
+          {
+            label: "Fight the fire — risk the hull",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "MODIFY_CREW", crewId: crew.id, injury: 20, fatigue: 15 },
+                { type: "MODIFY_GLOBAL", hull: -10, stress: 12, noise: 8 },
+              ],
+            },
+          },
+        ],
+      };
+    },
+  },
+  // ─── History-aware events ─────────────────────────────────────────────
+  {
+    id: "survivor-guilt",
+    check: (state, _rng) => {
+      const crew = state.crewRoster.members.find(
+        (m) => m.alive && m.history.deadComrades.length >= 2 && m.morale < 40,
+      );
+      if (!crew) return null;
+      const names = crew.history.deadComrades.slice(-2).join(" and ");
+      return {
+        id: "survivor-guilt",
+        crewId: crew.id,
+        text: `${crew.name} hasn't spoken since the last watch change. Keeps muttering about ${names}. The weight is showing.`,
+        options: [
+          {
+            label: "Talk to them. Remind them why we're still here.",
+            effect: { type: "MODIFY_CREW", crewId: crew.id, morale: 15, fatigue: 5 },
+          },
+          {
+            label: "Give them space. Grief has its own schedule.",
+            effect: { type: "MODIFY_CREW", crewId: crew.id, fatigue: -10 },
+          },
+        ],
+        tick: state.tick,
+        urgent: false,
+      };
+    },
+  },
+  {
+    id: "veteran-recognition",
+    check: (state, _rng) => {
+      const veteran = state.crewRoster.members.find(
+        (m) => m.alive && m.history.zonesServed >= 3 && m.station !== null,
+      );
+      if (!veteran) return null;
+      return {
+        id: "veteran-recognition",
+        crewId: veteran.id,
+        text: `${veteran.name} has served ${veteran.history.zonesServed} zones without relief. The rest of the crew watches how they carry themselves. There's talk of making it official.`,
+        options: [
+          {
+            label: "Commend them publicly. The boat needs heroes.",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "MODIFY_CREW", crewId: veteran.id, morale: 20 },
+                { type: "MODIFY_GLOBAL", stress: -5 },
+              ],
+            },
+          },
+          {
+            label: "Acknowledge quietly. Heroism shouldn't need an audience.",
+            effect: { type: "MODIFY_CREW", crewId: veteran.id, morale: 10, fatigue: -5 },
+          },
+        ],
+        tick: state.tick,
+        urgent: false,
+      };
+    },
+  },
+  {
+    id: "old-wound",
+    check: (state, _rng) => {
+      const scarred = state.crewRoster.members.find(
+        (m) => m.alive && m.history.scars.length >= 1 && m.station !== null && state.player.hull < 50,
+      );
+      if (!scarred) return null;
+      const scar = scarred.history.scars[scarred.history.scars.length - 1];
+      return {
+        id: "old-wound",
+        crewId: scarred.id,
+        text: `${scarred.name}'s hands are shaking. The last time hull damage hit like this was ${scar.zoneId}. "${scar.description}." The old wound is acting up.`,
+        options: [
+          {
+            label: "Pull them off station. No one operates scared.",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "REASSIGN_CREW", crewId: scarred.id, station: null },
+                { type: "MODIFY_CREW", crewId: scarred.id, fatigue: -15, morale: 5 },
+              ],
+            },
+          },
+          {
+            label: "They know this boat. Keep them on watch.",
+            effect: { type: "MODIFY_CREW", crewId: scarred.id, fatigue: 10, morale: -5 },
+          },
+        ],
+        tick: state.tick,
+        urgent: false,
+      };
+    },
+  },
+  {
+    id: "bonded-crew",
+    check: (state, _rng) => {
+      const injured = state.crewRoster.members.find(
+        (m) => m.alive && m.injury > 30 && m.station === "sickbay",
+      );
+      if (!injured) return null;
+      const volunteer = state.crewRoster.members.find(
+        (m) => m.alive && m.id !== injured.id && m.history.zonesServed >= 2 && m.station !== null,
+      );
+      if (!volunteer) return null;
+      return {
+        id: "bonded-crew",
+        crewId: volunteer.id,
+        text: `${volunteer.name} is asking to swap to sickbay to be with ${injured.name}. "We've been through enough together. Let me help."`,
+        options: [
+          {
+            label: "Approved. Loyalty keeps this boat together.",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "REASSIGN_CREW", crewId: volunteer.id, station: "sickbay" },
+                { type: "MODIFY_CREW", crewId: injured.id, morale: 10 },
+                { type: "MODIFY_CREW", crewId: volunteer.id, morale: 10 },
+              ],
+            },
+          },
+          {
+            label: "Denied. We need them at their post.",
+            effect: {
+              type: "COMPOSITE",
+              effects: [
+                { type: "MODIFY_CREW", crewId: volunteer.id, morale: -10 },
+                { type: "MODIFY_CREW", crewId: injured.id, morale: -5 },
+              ],
+            },
+          },
+        ],
+        tick: state.tick,
+        urgent: false,
+      };
+    },
+  },
 ];
 
 export function checkCrewEvents(state: GameState, rng: Rng): void {
@@ -358,6 +669,10 @@ export function resolveDilemmaViaComms(state: GameState, optionIndex: number): v
   const option = dilemma.options[optionIndex];
   pushComms(state, "captain", option.label);
   applyEffect(state, option.effect);
+
+  // Record history based on dilemma outcome
+  recordDilemmaHistory(state, dilemma, optionIndex);
+
   state.crewRoster.activeDilemma = null;
 
   const member = state.crewRoster.members.find((entry) => entry.id === dilemma.crewId);
@@ -367,6 +682,43 @@ export function resolveDilemmaViaComms(state: GameState, optionIndex: number): v
     member?.alive ? "Understood, Captain." : "Acknowledged.",
     member?.alive ? member.name : "ORPHEUS",
   );
+}
+
+function getCurrentZoneId(state: GameState): string {
+  for (const key of Object.keys(state.sessionFlags)) {
+    if (key.startsWith("zone:")) return key.slice(5);
+  }
+  return "unknown";
+}
+
+function recordDilemmaHistory(state: GameState, dilemma: CrewDilemma, optionIndex: number): void {
+  const zoneId = getCurrentZoneId(state);
+  const member = state.crewRoster.members.find((m) => m.id === dilemma.crewId);
+
+  if (dilemma.id === "heroic-sacrifice" && optionIndex === 0 && member) {
+    // Hero gets a posthumous commendation
+    member.history.commendations.push({ zoneId, action: "heroic-sacrifice" });
+    // All survivors record the dead comrade
+    for (const m of state.crewRoster.members) {
+      if (m.alive && m.id !== member.id) {
+        if (!m.history.deadComrades.includes(member.name)) {
+          m.history.deadComrades.push(member.name);
+        }
+      }
+    }
+  }
+
+  if (dilemma.id === "torpedo-room-fire" && optionIndex === 1 && member) {
+    member.history.scars.push({ zoneId, description: "Burns from torpedo room fire" });
+  }
+
+  if (dilemma.id === "station-overload" && optionIndex === 1 && member) {
+    member.history.scars.push({ zoneId, description: "Stress fracture from station overload" });
+  }
+
+  if (dilemma.id === "veteran-recognition" && optionIndex === 0 && member) {
+    member.history.commendations.push({ zoneId, action: "public-commendation" });
+  }
 }
 
 function pushComms(

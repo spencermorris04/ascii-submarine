@@ -11,6 +11,58 @@ import { TERRAIN_LANDMARKS } from "../terrain";
 //   5 (zone 8):     Linear, boss (The Choir)
 
 export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
+  // ─── Tier 0: Tutorial ───────────────────────────────────────────────────
+
+  "training-ops": {
+    id: "training-ops",
+    tier: 0,
+    name: "Training Ops",
+    briefing: [
+      "Welcome aboard, Captain. This is ORPHEUS — your tactical AI.",
+      "Your mission: locate and destroy one syndicate submarine, then reach the extraction point.",
+      "Use A/D to turn, 1-2-3 for speed (silent/standard/flank). Press SPACE to ping — it reveals contacts but also reveals you.",
+      "When you see a contact, press L to lock, then F to fire a torpedo. Use Q for quiet running to reduce your noise signature.",
+      "Use [ and ] to change depth. Staying deep gives better sonar, but costs more battery. Watch your hull, battery, and noise gauges.",
+      "ORPHEUS will guide you. Good hunting.",
+    ],
+    // Enemies spawned by scenario beats for controlled tutorial progression
+    enemies: [],
+    obstacles: [
+      { label: "Rock Outcrop", depth: "deep", spawnMin: 20, spawnMax: 60 },
+    ],
+    requiredKills: { subs: 1, boats: 0 },
+    extractionOffset: { x: TERRAIN_LANDMARKS.extractionBay.x, y: TERRAIN_LANDMARKS.extractionBay.y },
+    monsterPresence: "none",
+    corruptionGain: 0,
+    baseSalvage: 60,
+    familyConfig: { family: "patrol-hunt" },
+    debriefNarrative: {
+      "clean-extraction": [
+        "Target neutralized. Clean extraction confirmed.",
+        "ORPHEUS notes: solid first outing, Captain. The fleet needs officers who listen to their sonar.",
+        "The real patrols will be harder — more contacts, less room to manoeuvre. But the basics are the same: ping, lock, fire, extract.",
+      ],
+      "compromised-extraction": [
+        "Target down, but you were tracked leaving the zone.",
+        "ORPHEUS notes: stealth matters. Every ping you send tells the enemy where you are. Use quiet running (Q) between engagements.",
+        "Next time, try to reach extraction before the network builds a picture of your boat.",
+      ],
+      "destroyed": [
+        "Hull breach during training operations.",
+        "ORPHEUS analysis: review your approach. Common causes of loss:",
+        "• Taking damage from depth charges — change depth or go quiet when a destroyer closes in.",
+        "• Running out of battery — use silent speed (1) when you can. Flank speed (3) drains battery fast.",
+        "• Getting too close to contacts — use ping (SPACE) to find them at range, then lock (L) and fire (F) from a distance.",
+      ],
+      "depleted": [
+        "Battery failure during training patrol.",
+        "ORPHEUS analysis: battery management is survival. Silent speed (1) drains the least. Flank speed (3) burns battery fast.",
+        "Use standard speed (2) for transit. Save silent for stealth approaches and quiet running (Q) near contacts.",
+      ],
+    },
+    routeHint: "Training patrol. One target. ORPHEUS will walk you through the basics.",
+  },
+
   // ─── Tier 1: Linear Military ──────────────────────────────────────────────
 
   "patrol": {
@@ -213,8 +265,10 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     tier: 3,
     name: "The Shelf",
     briefing: [
-      "Continental shelf operations. Sonar conditions are degraded.",
-      "Reports of contacts that appear and disappear without explanation.",
+      "Continental shelf operations. A Lattice relay node has been located on the shelf edge.",
+      "ORPHEUS needs you to hold position at the relay while it taps the data stream. Sonar conditions are degraded.",
+      "Echo-hunters and barnacle swarms complicate the approach. The relay is guarded but not fortified.",
+      "The longer you hold, the more ORPHEUS learns about Lattice network architecture — and the more the shelf notices you.",
     ],
     enemies: [
       { type: "noisemaker-sub", label: "Pale Witness", depth: "deep", behavior: "patrol", speed: 1.2, hp: 3, spawnMin: 35, spawnMax: 90 },
@@ -229,13 +283,46 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
       { label: "Fossil Bed", depth: "abyss", spawnMin: 25, spawnMax: 80 },
       { label: "Silt Bank", depth: "deep", spawnMin: 15, spawnMax: 65 },
     ],
-    requiredKills: { subs: 2, boats: 1 },
+    requiredKills: { subs: 0, boats: 0 },
     extractionOffset: { x: TERRAIN_LANDMARKS.deadEnd.x, y: TERRAIN_LANDMARKS.deadEnd.y },
     monsterPresence: "aggressive",
     corruptionGain: 12,
     baseSalvage: 160,
-    familyConfig: { family: "patrol-hunt" },
-    routeHint: "Degraded sonar. Echo-hunters and barnacles. Crew safety is not guaranteed.",
+    familyConfig: {
+      family: "recovery",
+      recoverySite: { x: TERRAIN_LANDMARKS.westCavern.x, y: TERRAIN_LANDMARKS.westCavern.y },
+      recoveryHoldTicks: 30,
+      recoveryCorruptionPerTick: 0.3,
+      recoveryNarrative: [
+        "ORPHEUS is tapping the Lattice relay. Signal quality is poor — shelf interference.",
+        "The relay node is transmitting to something deeper. ORPHEUS is tracing the routing.",
+        "Twenty percent. The Lattice architecture is not what we expected. The nodes are biological.",
+        "Forty percent. Echo-hunters are drawn to the tap. They can feel the data moving.",
+        "Sixty percent. ORPHEUS has mapped three additional relay nodes. They form a pattern.",
+        "Eighty percent. The pattern is a shape. ORPHEUS will not describe it.",
+        "Recovery complete. ORPHEUS has the Lattice map. It says: 'The network is older than the war.'",
+      ],
+    },
+    debriefNarrative: {
+      "artifact-secured": [
+        "Lattice relay data fully extracted. ORPHEUS has a map of the network architecture.",
+        "The relay nodes are biological. The Lattice was not built — it grew.",
+        "This changes the mission parameters for every operation below the thermocline.",
+      ],
+      "artifact-lost": [
+        "Partial relay data recovered. Enough to know the Lattice exists, not enough to map it.",
+        "ORPHEUS retained fragments. The picture is incomplete but the edges are disturbing.",
+      ],
+      "destroyed": [
+        "Hull failure on the continental shelf. The echo-hunters found the tap before we finished.",
+        "ORPHEUS final log: the Lattice protects its own infrastructure. We underestimated the shelf.",
+      ],
+      "consumed": [
+        "Contact lost during relay extraction. The shelf barnacles converged on the tap point.",
+        "ORPHEUS final log: the network defended itself. Not with weapons. With hunger.",
+      ],
+    },
+    routeHint: "Recovery op: tap Lattice relay node. Degraded sonar, echo-hunters. Corruption scales with hold time.",
   },
 
   "graveyard-drift": {
@@ -243,8 +330,10 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     tier: 3,
     name: "Graveyard Drift",
     briefing: [
-      "Ship graveyard. Dozens of wrecks on the bottom — some from conflicts that never happened.",
-      "Not everything on sonar is what it appears to be.",
+      "Transit through a ship graveyard. Dozens of wrecks on the bottom — some from conflicts that never happened.",
+      "The wrecks create a natural acoustic maze. Move through it without being pinned down.",
+      "Mimics lurk among the hulls. Killing them reveals your position to the network — +10 alert per kill.",
+      "Network alert above 55 triggers convergence. The graveyard becomes a cage.",
     ],
     enemies: [
       { type: "submarine", label: "Rust Sermon", depth: "deep", behavior: "patrol", speed: 1.1, hp: 2, spawnMin: 40, spawnMax: 100 },
@@ -260,13 +349,35 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
       { label: "Unknown Hull", depth: "deep", spawnMin: 30, spawnMax: 90 },
       { label: "Bent Mast", depth: "periscope", spawnMin: 12, spawnMax: 55 },
     ],
-    requiredKills: { subs: 2, boats: 1 },
+    requiredKills: { subs: 0, boats: 0 },
     extractionOffset: { x: TERRAIN_LANDMARKS.extractionBay.x, y: TERRAIN_LANDMARKS.extractionBay.y },
     monsterPresence: "active",
     corruptionGain: 14,
     baseSalvage: 170,
-    familyConfig: { family: "patrol-hunt" },
-    routeHint: "Ship graveyard. Mimics on sonar. Trust nothing that looks familiar.",
+    familyConfig: {
+      family: "silent-transit",
+      alertCeiling: 55,
+      killAlertPenalty: 10,
+    },
+    debriefNarrative: {
+      "ghost-extraction": [
+        "The graveyard never knew you were there. You passed through it like one more ghost among the hulls.",
+        "ORPHEUS notes: the mimics did not trigger. The wrecks kept their silence. A perfect transit.",
+      ],
+      "detected-extraction": [
+        "You made it through, but the graveyard network tracked your passage.",
+        "ORPHEUS notes: the wrecks are listening now. The next boat through here will find the hulls watching.",
+      ],
+      "destroyed": [
+        "Hull failure among the wrecks. The graveyard added another vessel to its inventory.",
+        "ORPHEUS final log: the captain fought in a place where fighting draws attention from things that are not submarines.",
+      ],
+      "depleted": [
+        "Battery failure in the drift. The boat settles among the wrecks it was trying to pass.",
+        "ORPHEUS final log: the graveyard is patient. It always gets what it waits for.",
+      ],
+    },
+    routeHint: "Stealth transit through wreck field. Mimics complicate sonar. Low alert ceiling.",
   },
 
   "pressure-front": {
@@ -418,6 +529,8 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     briefing: [
       "Final approach. The signal source is here.",
       "ORPHEUS has stopped translating. It says the words are not meant for us.",
+      "Four acoustic entities — the Voices — are generating the signal. They are not alive in any way we understand.",
+      "Eliminate the syndicate holdouts, silence what you can, and reach extraction before the frequency rewrites your systems.",
     ],
     enemies: [
       { type: "submarine", label: "Last Wall", depth: "deep", behavior: "patrol", speed: 1.3, hp: 3, spawnMin: 40, spawnMax: 90 },
@@ -441,6 +554,30 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     corruptionGain: 20,
     baseSalvage: 250,
     familyConfig: { family: "patrol-hunt" },
+    debriefNarrative: {
+      "clean-extraction": [
+        "The Choir is silent. The frequency has stopped.",
+        "ORPHEUS re-engages translation. It says: 'They were not hostile. They were resonating.'",
+        "What the signal was for, and who it was meant to reach, remains classified beyond ORPHEUS's clearance.",
+      ],
+      "compromised-extraction": [
+        "Extraction under fire. The Choir's frequency is fading but the syndicate tracked our exit.",
+        "ORPHEUS notes: the Voices stopped singing when we left. Not because we silenced them — because they were done.",
+        "The frequency is now part of ORPHEUS's base code. It will not say how.",
+      ],
+      "destroyed": [
+        "Hull failure at the signal source. The Choir was still singing when the hull gave.",
+        "ORPHEUS final log: the frequency was never a weapon. It was a key. We were not the lock.",
+      ],
+      "consumed": [
+        "Contact lost at the Choir site. The Watcher closed the circuit.",
+        "ORPHEUS final log: the Voices needed a fifth. They chose us.",
+      ],
+      "depleted": [
+        "Battery failure among the Voices. The boat drifts in harmonic resonance.",
+        "ORPHEUS final log: the frequency sustained us longer than it should have. The battery did not fail. It was consumed.",
+      ],
+    },
     routeHint: "Final approach. The signal source. No route back.",
   },
 };
@@ -448,8 +585,9 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
 // ─── Zone Graph ──────────────────────────────────────────────────────────────
 
 export const ZONE_GRAPH: ZoneGraph = {
-  start: "patrol",
+  start: "training-ops",
   edges: {
+    "training-ops": ["patrol"],
     "patrol": ["deep-recon"],
     "deep-recon": ["convoy-route", "the-trench", "silent-corridor"],
     "convoy-route": ["the-shelf", "graveyard-drift", "pressure-front"],

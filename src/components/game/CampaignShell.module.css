@@ -807,6 +807,83 @@
   51%, 100% { opacity: 0; }
 }
 
+/* ─── Route Consequences ────────────────────────────────────────────────────── */
+
+.consequenceList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding: 0.5rem 0 0;
+}
+
+.consequenceTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.55rem;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  border: 1px solid rgba(133, 255, 196, 0.2);
+  background: rgba(2, 20, 14, 0.7);
+}
+
+.consequenceTagWarn {
+  composes: consequenceTag;
+  border-color: rgba(255, 180, 80, 0.35);
+  color: rgba(255, 200, 130, 0.85);
+}
+
+.consequenceTagGood {
+  composes: consequenceTag;
+  border-color: rgba(140, 255, 183, 0.3);
+  color: rgba(170, 255, 210, 0.85);
+}
+
+.consequenceTagDanger {
+  composes: consequenceTag;
+  border-color: rgba(255, 100, 100, 0.3);
+  color: rgba(255, 140, 140, 0.85);
+}
+
+.consequenceTagMystery {
+  composes: consequenceTag;
+  border-color: rgba(160, 130, 255, 0.3);
+  color: rgba(190, 170, 255, 0.85);
+}
+
+/* ─── Ending narrative block ─────────────────────────────────────────────────── */
+
+.endingNarrative {
+  padding: 0.75rem 1rem;
+  border: 1px solid rgba(133, 255, 196, 0.14);
+  background: rgba(2, 20, 14, 0.55);
+  font-size: 0.76rem;
+  line-height: 1.7;
+  color: rgba(199, 255, 226, 0.8);
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+.endingNarrative p {
+  margin: 0.4rem 0;
+}
+
+.endingNarrativeFail {
+  composes: endingNarrative;
+  border-color: rgba(255, 100, 100, 0.2);
+  background: rgba(30, 8, 4, 0.35);
+}
+
+.endingEpitaph {
+  color: rgba(180, 255, 220, 0.4);
+  font-size: 0.64rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-align: center;
+  margin-top: 0.5rem;
+}
+
 /* ─── Corruption bar ─────────────────────────────────────────────────────────── */
 
 .corruptionBar {
@@ -984,4 +1061,28 @@
   font-size: 0.68rem;
   letter-spacing: 0.06em;
   margin-top: 0.2rem;
+}
+
+/* ─── Post-mission coaching ──────────────────────────────────────────────── */
+
+.coaching {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid rgba(100, 200, 255, 0.2);
+  background: rgba(4, 20, 30, 0.5);
+}
+
+.coachingHeader {
+  color: rgba(100, 200, 255, 0.8);
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-bottom: 0.4rem;
+}
+
+.coachingLine {
+  color: rgba(180, 220, 240, 0.75);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  margin: 0.2rem 0;
 }
