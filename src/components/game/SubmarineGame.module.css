@@ -1018,52 +1018,15 @@
 /* ─── Intel row — proximity + mission side by side ─────────────────────────── */
 
 .intelRow {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0;
-  border-bottom: 1px solid rgba(133, 255, 196, 0.14);
-  flex-shrink: 0;
-  max-height: 120px;
-  overflow: hidden;
-}
-
-.proximityDisplay {
-  position: relative;
-  margin: 0;
-  padding: 0.4rem 0.5rem;
-  color: #8cffb7;
-  font-size: clamp(0.5rem, 0.65vw, 0.72rem);
-  line-height: 1;
-  text-shadow:
-    0 0 5px rgba(114, 255, 176, 0.82),
-    0 0 16px rgba(44, 181, 117, 0.32);
-  white-space: pre;
-  border-right: 1px solid rgba(133, 255, 196, 0.14);
-  overflow: hidden;
-}
-
-.proximityDisplay::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    repeating-linear-gradient(
-      180deg,
-      rgba(133, 255, 196, 0.04) 0,
-      rgba(133, 255, 196, 0.04) 1px,
-      transparent 2px,
-      transparent 4px
-    );
-  pointer-events: none;
-}
-
-.missionInfo {
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
-  padding: 0.4rem 0.5rem;
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid rgba(133, 255, 196, 0.14);
+  flex-shrink: 0;
   overflow: hidden;
 }
+
 
 .missionLine {
   font-size: 0.68rem;
@@ -1311,6 +1274,17 @@
   border-color: rgba(174, 255, 223, 0.48);
 }
 
+.quickControls button[data-locking="true"] {
+  color: rgba(255, 200, 80, 0.9);
+  border-color: rgba(255, 200, 80, 0.4);
+}
+
+.quickControls button[data-locked="true"] {
+  color: rgba(100, 255, 150, 1);
+  border-color: rgba(100, 255, 150, 0.5);
+  text-shadow: 0 0 6px rgba(100, 255, 150, 0.4);
+}
+
 /* ─── Debug map overlay ───────────────────────────────────────────────────── */
 
 .debugOverlay {
@@ -1391,8 +1365,7 @@
   opacity: 0.52;
 }
 
-.cockpit[data-battery="low"] .sensorDisplay,
-.cockpit[data-battery="low"] .proximityDisplay {
+.cockpit[data-battery="low"] .sensorDisplay {
   color: #6ecf8c;
   text-shadow:
     0 0 4px rgba(90, 200, 130, 0.58),
@@ -1403,8 +1376,7 @@
   opacity: 0.2;
 }
 
-.cockpit[data-battery="critical"] .sensorDisplay,
-.cockpit[data-battery="critical"] .proximityDisplay {
+.cockpit[data-battery="critical"] .sensorDisplay {
   color: #52a870;
   text-shadow:
     0 0 3px rgba(70, 160, 100, 0.38),
@@ -1444,13 +1416,11 @@
 
 /* ─── State-reactive: monster proximity ───────────────────────────────────── */
 
-.cockpit[data-monster="near"] .sensorDisplay,
-.cockpit[data-monster="near"] .proximityDisplay {
+.cockpit[data-monster="near"] .sensorDisplay {
   animation: monsterNear 3.5s ease-in-out infinite;
 }
 
-.cockpit[data-monster="close"] .sensorDisplay,
-.cockpit[data-monster="close"] .proximityDisplay {
+.cockpit[data-monster="close"] .sensorDisplay {
   animation: monsterClose 0.85s ease-in-out infinite;
 }
 
@@ -2419,7 +2389,6 @@
   }
 
   .sensorDisplay,
-  .proximityDisplay,
   .sensorPanel,
   .opsPanel,
   .depthGauge,
@@ -3726,40 +3695,6 @@
 
 /* ─── Incident Feed ────────────────────────────────────────────────────────── */
 
-.incidentFeed {
-  margin-top: 0.2rem;
-  padding-top: 0.2rem;
-  border-top: 1px solid rgba(133, 255, 196, 0.08);
-}
-
-.incidentLine {
-  font-size: 0.58rem;
-  line-height: 1.3;
-  color: rgba(174, 255, 223, 0.4);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.incidentLine[data-category="damage"] {
-  color: rgba(255, 120, 100, 0.6);
-}
-
-.incidentLine[data-category="alert"] {
-  color: rgba(255, 200, 80, 0.55);
-}
-
-.incidentLine[data-category="detection"] {
-  color: rgba(255, 180, 60, 0.5);
-}
-
-.incidentLine[data-category="fire"] {
-  color: rgba(100, 200, 255, 0.5);
-}
-
-.incidentLine[data-category="spawn"] {
-  color: rgba(180, 140, 255, 0.45);
-}
 
 /* ─── Help Overlay ──────────────────────────────────────────────────────────── */
 
@@ -3984,20 +3919,20 @@
 
 /* ─── Accessibility ────────────────────────────────────────────────────────── */
 
-[data-high-contrast] .cockpit {
+:global([data-high-contrast]) .cockpit {
   --green-primary: #00ff88;
   --green-dim: #00cc66;
   --bg-primary: #000000;
   --text-primary: #ffffff;
 }
 
-[data-high-contrast] {
+:global([data-high-contrast]) {
   background: #000 !important;
 }
 
-[data-reduce-motion] *,
-[data-reduce-motion] *::before,
-[data-reduce-motion] *::after {
+:global([data-reduce-motion]) *,
+:global([data-reduce-motion]) *::before,
+:global([data-reduce-motion]) *::after {
   animation-duration: 0s !important;
   transition-duration: 0s !important;
 }

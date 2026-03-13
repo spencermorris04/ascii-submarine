@@ -3,7 +3,7 @@
 import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import styles from "./SubmarineGame.module.css";
-import { useAudioEngine, type EnvironmentIntensity } from "@/lib/game/audio";
+import { useAudioEngine, type EnvironmentIntensity, type CuePlayOptions } from "@/lib/game/audio";
 import {
   createInitialState,
   gameReducer,
@@ -11,10 +11,10 @@ import {
   getLockStage,
   missionStatus,
   renderDebugMap,
-  renderProximity,
   summarizeTarget,
 } from "@/lib/game/engine";
 import { RadarCanvas } from "./RadarCanvas";
+import { MapCanvas } from "./MapCanvas";
 import { SonarCameraCanvas, XRAY_STYLE_OPTIONS, type XRayStylePreset } from "./SonarCameraCanvas";
 import { loadUnlockRecord, saveUnlockRecord, loadEldritchMeta, incrementDeathCount, incrementSessionCount } from "@/lib/game/storage";
 import { getCorruptionTier, corruptTerminalResponse } from "@/lib/game/campaign/corruption";
@@ -301,10 +301,10 @@ function SensorPanel({
     lockStage === "tracked"    ? `TRACK ${Math.round(state.lockProgress)}%${weakestAxis}` :
     lockStage === "painted"    ? "PAINTED" : "";
 
-  const preRef = useRef<HTMLPreElement>(null);
+  const mapContainerRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const sonarInsetRef = useRef<HTMLDivElement>(null);
-  const [dims, setDims] = useState({ cols: 60, rows: 22 });
+  const [mapDims, setMapDims] = useState({ width: 400, height: 300 });
   const [canvasDims, setCanvasDims] = useState({ width: 400, height: 300 });
   const [sonarDims, setSonarDims] = useState({ width: 160, height: 120 });
   const [xrayPreset, setXrayPreset] = useState<XRayStylePreset>(() => {
@@ -329,33 +329,25 @@ function SensorPanel({
 
   const xrayMeta = XRAY_STYLE_OPTIONS.find((option) => option.id === xrayPreset) ?? XRAY_STYLE_OPTIONS[0];
 
-  // Measure text dimensions for map mode
+  // Measure map container dimensions
   useLayoutEffect(() => {
-    const pre = preRef.current;
-    if (!pre || !showMap) return;
+    const el = mapContainerRef.current;
+    if (!el || !showMap) return;
 
     function measure() {
-      if (!pre) return;
-      const ruler = document.createElement("span");
-      ruler.textContent = "M".repeat(20);
-      ruler.style.cssText = "position:absolute;left:0;top:0;visibility:hidden;white-space:pre;";
-      pre.appendChild(ruler);
-      const rr = ruler.getBoundingClientRect();
-      pre.removeChild(ruler);
-
-      const charW = rr.width / 20;
-      const charH = rr.height;
-      if (charW < 0.5 || charH < 1) return;
-
-      const pr = pre.getBoundingClientRect();
-      const PAD = 24;
-      const cols = Math.max(20, Math.floor((pr.width - PAD) / charW));
-      const rows = Math.max(8, Math.floor((pr.height - PAD) / charH));
-      setDims((prev) => (prev.cols === cols && prev.rows === rows ? prev : { cols, rows }));
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setMapDims((prev) =>
+          prev.width === Math.round(rect.width) && prev.height === Math.round(rect.height)
+            ? prev
+            : { width: Math.round(rect.width), height: Math.round(rect.height) },
+        );
+      }
     }
 
     const ro = new ResizeObserver(measure);
-    ro.observe(pre);
+    ro.observe(el);
     measure();
     return () => ro.disconnect();
   }, [showMap]);
@@ -468,9 +460,9 @@ function SensorPanel({
         <ThreatGauge pursuers={intensity.pursuers} pursuit={intensity.pursuit} />
       </div>
       {showMap ? (
-        <pre ref={preRef} className={`${styles.sensorDisplay} ${styles.debugMapInline}`}>
-          {renderDebugMap(state, dims.cols, dims.rows)}
-        </pre>
+        <div ref={mapContainerRef} className={styles.sensorDisplay}>
+          <MapCanvas state={state} width={mapDims.width} height={mapDims.height} corruption={corruption} />
+        </div>
       ) : (
         <div ref={containerRef} className={styles.sensorDisplay}>
           <RadarCanvas state={state} width={canvasDims.width} height={canvasDims.height} corruption={corruption} />
@@ -909,6 +901,13 @@ function OpsPanel({
     }
   }
 
+  const lockStageOps = getLockStage(state);
+  const fireLabel = lockStageOps === "fire-ready" ? "FIRE \u25cf"
+    : lockStageOps === "locked" || lockStageOps === "tracked" ? `Fire ${Math.round(state.lockProgress)}%`
+    : "Fire";
+  const fireLocking = lockStageOps === "locked" || lockStageOps === "tracked";
+  const fireLocked = lockStageOps === "fire-ready";
+
   const gaugeProps = (label: string, value: string, danger?: boolean) => ({
     label,
     value,
@@ -946,13 +945,10 @@ function OpsPanel({
         <StatusBlock {...gaugeProps("Hull", `${Math.round(state.player.hull)}%`, state.player.hull < 35)} />
         <StatusBlock {...gaugeProps("Batt", `${Math.round(state.player.battery)}%`, state.player.battery < 35)} />
         <StatusBlock {...gaugeProps("Noise", `${Math.round(state.player.noise)}`, state.player.noise > 60)} />
-        <StatusBlock {...gaugeProps("Stress", `${Math.round(state.player.stress)}`, state.player.stress > 65)} />
+        {state.crewRoster.members.length > 0 && <StatusBlock {...gaugeProps("Stress", `${Math.round(state.player.stress)}`, state.player.stress > 65)} />}
         <StatusBlock {...gaugeProps("Torps", `${state.player.torpedoes}`, state.player.torpedoes === 0)} />
         {state.player.noisemakerTorpedoes > 0 && <StatusBlock {...gaugeProps("NM", `${state.player.noisemakerTorpedoes}`)} />}
         {state.player.passiveSonar && <StatusBlock {...gaugeProps("Mode", "PASSIVE")} />}
-        {state.player.barnacleCount > 0 && <StatusBlock {...gaugeProps("BARN", `x${state.player.barnacleCount}`, true)} />}
-        {state.player.bottomSitting && <StatusBlock {...gaugeProps("BOTTOM", "SIT")} />}
-        {state.player.emergencyBlowTicks > 0 && <StatusBlock {...gaugeProps("E-BLOW", "^^^", true)} />}
         {state.crewRoster.members.length > 0 && (
           <StatusBlock
             {...gaugeProps(
@@ -965,8 +961,6 @@ function OpsPanel({
       </div>
 
       <div className={styles.intelRow}>
-        <pre className={styles.proximityDisplay}>{renderProximity(state)}</pre>
-        <div className={styles.missionInfo}>
           <div className={styles.missionLine}>
             <span>OBJ</span> {mission.objectiveLine}
           </div>
@@ -974,44 +968,15 @@ function OpsPanel({
             <span>EXT</span> {mission.extractionLine}
           </div>
           <div className={styles.missionLine}>
-            <span>TGT</span> {summarizeTarget(state)}
-          </div>
-          <div className={styles.missionLine}>
             <span>THR</span> {mission.threatLine}
           </div>
-          {state.incidents.length > 0 && (
-            <div className={styles.incidentFeed}>
-              {state.incidents.slice(-5).map((inc, i) => (
-                <div key={i} className={styles.incidentLine} data-category={inc.category}>
-                  [T{String(inc.tick).padStart(3, "0")}] {inc.category.toUpperCase().slice(0, 3)}: {inc.description}
-                  {inc.delta != null ? ` (${inc.delta > 0 ? "+" : ""}${inc.delta})` : ""}
-                </div>
-              ))}
-            </div>
-          )}
           {(state.phase === "complete" || state.phase === "failed") && (
             <div className={styles.endingBanner}>
               <strong>{state.phase === "complete" ? "MISSION ENDS" : "SIGNAL LOST"}</strong>
               <span>{state.ending?.replace(/-/g, " ")}</span>
             </div>
           )}
-        </div>
       </div>
-
-      {state.directionalAlerts.length > 0 && (
-        <div className={styles.directionalAlerts}>
-          {state.directionalAlerts.map((alert, index) => (
-            <span key={index} className={styles.directionalAlert} data-range={alert.distance < 20 ? "close" : alert.distance < 40 ? "mid" : "far"}>
-              {headingCardinal(alert.bearing)} {Math.round(alert.distance)}u{" "}
-              {alert.type === "destroyer" || alert.type === "frigate" || alert.type === "hunter-killer"
-                ? "^"
-                : alert.type === "submarine" || alert.type === "ambush-sub" || alert.type === "noisemaker-sub"
-                  ? "<>"
-                  : "o"}
-            </span>
-          ))}
-        </div>
-      )}
 
       <div className={hasCrew ? styles.terminalCrewSplit : styles.terminalFull}>
         {hasCrew && <CrewPanel state={state} onAction={onAction} />}
@@ -1084,7 +1049,7 @@ function OpsPanel({
               <div className={styles.quickControls}>
                 <button type="button" onClick={() => onAction({ type: "PING" })} disabled={state.player.passiveSonar}>Ping</button>
                 <button type="button" onClick={() => onAction({ type: "LOCK_TARGET" })}>Lock</button>
-                <button type="button" onClick={() => onAction({ type: "FIRE" })}>Fire</button>
+                <button type="button" onClick={() => onAction({ type: "FIRE" })} data-locking={fireLocking || undefined} data-locked={fireLocked || undefined}>{fireLabel}</button>
                 <button type="button" onClick={() => onAction({ type: "QUIET" })}>Quiet</button>
                 <button type="button" onClick={() => onAction({ type: "KNUCKLE_TURN" })}>Knuckle</button>
                 <button
@@ -1390,7 +1355,35 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
   // Mission info is now always visible — no tab switch needed
 
   const tick = useEffectEvent(() => dispatchGameAction({ type: "TICK" }));
-  const emitCue = useEffectEvent((cue: GameState["lastCue"]) => void playCue(cue));
+
+  // Compute spatial options for cues that originate from a world-space source.
+  // This gives depth-charge booms, torpedo whines, and contact blips directionality.
+  const computeSpatialOptions = useEffectEvent((cue: GameState["lastCue"]): CuePlayOptions | undefined => {
+    if (!cue) return undefined;
+    const SPATIAL_CUES = new Set(["depth-charge", "explosion", "torpedo-incoming", "contact-new", "sonobuoy", "collapse", "leviathan", "barnacle"]);
+    if (!SPATIAL_CUES.has(cue)) return undefined;
+
+    // Find the nearest alive contact as the spatial source
+    const { x: px, y: py, heading } = state.player;
+    let bestDist = Infinity;
+    let bestBearing = 0;
+    for (const c of state.contacts) {
+      if (!c.alive) continue;
+      const dx = c.x - px, dy = c.y - py;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d < bestDist) {
+        bestDist = d;
+        bestBearing = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+      }
+    }
+    if (!isFinite(bestDist)) return undefined;
+    return { spatial: { bearing: bestBearing, distance: bestDist, playerHeading: heading } };
+  });
+
+  const emitCue = useEffectEvent((cue: GameState["lastCue"]) => {
+    const options = computeSpatialOptions(cue);
+    void playCue(cue, options);
+  });
 
   useEffect(() => {
     // Don't tick if mission has ended or game is paused
