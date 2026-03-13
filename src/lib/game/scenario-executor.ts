@@ -59,7 +59,7 @@ export function applyScenarioEffect(
 
     case "SPAWN_CONTACT": {
       const spec = effect.spec;
-      const id = `scenario-${state.tick}-${Math.random().toString(36).slice(2, 7)}`;
+      const id = `scenario-${state.tick}-${Math.floor(rng() * 1e6)}`;
       const anchor = effect.nearPlayer
         ? { x: state.player.x, y: state.player.y }
         : { x: 0, y: 0 };
@@ -82,6 +82,8 @@ export function applyScenarioEffect(
       if (effect.aiState) {
         contact.aiState = effect.aiState;
       }
+      // Auto-reveal scenario-spawned contacts so they appear on radar immediately
+      contact.revealedTicks = 15;
       state.contacts.push(contact);
       break;
     }
