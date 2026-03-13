@@ -37,7 +37,8 @@ import {
   generateStaticText,
   type GaugeLabel,
 } from "@/lib/game/eldritch";
-import type { CampaignAction, CampaignState, DepthBand, GameAction, GameState, TerminalEntry } from "@/lib/game/types";
+import type { CampaignAction, CampaignState, DepthBand, GameAction, GameState, TerminalEntry, TutorialProgress } from "@/lib/game/types";
+import { TutorialOverlay } from "./TutorialOverlay";
 import {
   alertAttr,
   batteryAttr,
@@ -735,6 +736,7 @@ function OpsPanel({
   onUnstickGauge,
   onOpenSettings,
   zoneName,
+  tutorial,
 }: {
   state: GameState;
   onAction: (a: GameAction) => void;
@@ -752,6 +754,14 @@ function OpsPanel({
   onUnstickGauge: (label: string) => void;
   onOpenSettings: () => void;
   zoneName?: string;
+  tutorial?: {
+    instruction: string;
+    detail: string[];
+    highlightKeys?: string[];
+    highlightGauge?: string;
+    totalSteps: number;
+    isStepComplete: boolean;
+  };
 }) {
   const mission = missionStatus(state);
   const hint = deriveHint(state);
@@ -918,6 +928,19 @@ function OpsPanel({
         </span>
       </div>
       <TerminalViewTabs active={activeView} onSelect={setActiveView} />
+
+      {/* Tutorial overlay */}
+      {state.tutorialProgress && tutorial && (
+        <TutorialOverlay
+          tutorialProgress={state.tutorialProgress}
+          currentInstruction={tutorial.instruction}
+          currentDetail={tutorial.detail}
+          highlightKeys={tutorial.highlightKeys}
+          highlightGauge={tutorial.highlightGauge}
+          totalSteps={tutorial.totalSteps}
+          isStepComplete={tutorial.isStepComplete}
+        />
+      )}
 
       <div className={styles.vitalsStrip}>
         <StatusBlock {...gaugeProps("Hull", `${Math.round(state.player.hull)}%`, state.player.hull < 35)} />
