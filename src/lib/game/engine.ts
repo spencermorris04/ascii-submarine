@@ -66,6 +66,7 @@ import {
   createCollapseWalls,
   LEVIATHAN_ROUTES,
 } from "./terrain";
+import { getCurrentStep, isActionAllowed, advanceTutorialProgress } from "./tutorial-steps";
 import {
   generateShipAmbient,
   getAmbientFlag,
@@ -4158,6 +4159,29 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
     return createInitialState(action.seed ?? Date.now(), next.unlockRecord);
   }
 
+  // Tutorial action gating (guided mode)
+  if (next.tutorialProgress?.mode === "guided" && action.type !== "TICK") {
+    const step = getCurrentStep(next);
+    if (step && !isActionAllowed(step, action.type)) {
+      pushEntry(next, "terminal", "info", `ORPHEUS: ${step.instruction}`);
+      return next;
+    }
+    // Track non-TICK actions for stuck detection
+    if (action.type !== "SET_VIEW" && next.tutorialProgress) {
+      next.tutorialProgress.stuckTicks = 0;
+      next.tutorialProgress.lastActionTick = next.tick;
+    }
+  }
+
+  // Set session flags for terminal input during tutorial
+  if (action.type === "TERMINAL_INPUT" && next.tutorialProgress) {
+    next.sessionFlags["tutorial:usedTerminal"] = true;
+    const lower = action.input.toLowerCase().trim();
+    if (lower === "crew" || lower.startsWith("crew")) {
+      next.sessionFlags["tutorial:viewedCrew"] = true;
+    }
+  }
+
   switch (action.type) {
     case "TICK":
       if (next.phase === "complete" || next.phase === "failed") {
@@ -4222,6 +4246,10 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
         for (const flag of hints.flags) {
           next.sessionFlags[flag] = true;
         }
+      }
+      // Tutorial step advancement
+      if (next.tutorialProgress) {
+        advanceTutorialProgress(next);
       }
       resolveVictory(next);
       resolveDepletion(next);
