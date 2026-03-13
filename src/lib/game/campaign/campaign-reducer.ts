@@ -7,6 +7,7 @@ import type {
   RouteConsequences,
   RunState,
   UnlockRecord,
+  ZoneTemplate,
 } from "../types";
 import { calculateDebrief } from "./debrief";
 import { buyUpgrade, DEFAULT_LOADOUT } from "./loadout";
@@ -18,6 +19,11 @@ import {
   recruitCost,
   computeStationEfficiency,
 } from "../crew";
+import {
+  createGuidedProgress,
+  createSupervisedProgress,
+  createTutorialPerformance,
+} from "../tutorial-steps";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -37,6 +43,84 @@ const DEFAULT_ROUTE_CONSEQUENCES: RouteConsequences = {
   cleanZoneStreak: 0,
 };
 
+function normalizeRunState(run: RunState): RunState {
+  return {
+    ...run,
+    sessionFlags: run.sessionFlags ?? {},
+    tutorialPerformance: run.tutorialPerformance ?? null,
+  };
+}
+
+function getPersistentMissionFlags(flags: Record<string, boolean>) {
+  const persistent: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(flags)) {
+    if (!value) continue;
+    if (
+      key === "tutorialGuidedComplete" ||
+      key === "tutorialSupervisedComplete" ||
+      key === "tutorial:recallEnabled" ||
+      key.startsWith("recall:")
+    ) {
+      persistent[key] = true;
+    }
+  }
+  return persistent;
+}
+
+function adaptTutorialZoneForRun(zone: ZoneTemplate, run: RunState): ZoneTemplate {
+  if (zone.id !== "tutorial-supervised") {
+    return zone;
+  }
+
+  const skillRating = run.tutorialPerformance?.skillRating ?? 0.5;
+  const baseEnemies = zone.enemies.map((enemy) => ({ ...enemy }));
+
+  if (skillRating <= 0.42) {
+    return {
+      ...zone,
+      enemies: baseEnemies
+        .slice(0, Math.max(2, baseEnemies.length - 1))
+        .map((enemy) => ({
+          ...enemy,
+          speed: Number((enemy.speed * 0.85).toFixed(2)),
+          hp: Math.max(1, enemy.hp - (enemy.type === "submarine" ? 1 : 0)),
+        })),
+      briefing: [
+        ...zone.briefing,
+        "ORPHEUS has slowed the exercise profile and reduced one hostile contact. Focus on clean fundamentals.",
+      ],
+    };
+  }
+
+  if (skillRating >= 0.72) {
+    const extraEnemy = {
+      ...baseEnemies[baseEnemies.length - 1],
+      label: "Fast Patrol Ghost",
+      speed: Number((baseEnemies[baseEnemies.length - 1].speed * 1.15).toFixed(2)),
+      hp: baseEnemies[baseEnemies.length - 1].hp + 1,
+      spawnMin: baseEnemies[baseEnemies.length - 1].spawnMin + 10,
+      spawnMax: baseEnemies[baseEnemies.length - 1].spawnMax + 20,
+    };
+    return {
+      ...zone,
+      enemies: [
+        ...baseEnemies.map((enemy) => ({
+          ...enemy,
+          speed: Number((enemy.speed * 1.12).toFixed(2)),
+          hp: enemy.hp + (enemy.type === "submarine" ? 1 : 0),
+        })),
+        extraEnemy,
+      ],
+      briefing: [
+        ...zone.briefing,
+        "ORPHEUS has tightened the exercise profile. Expect a faster, denser contact pattern.",
+      ],
+    };
+  }
+
+  return zone;
+}
+
 function createRun(seed: number): RunState {
   const rng = createRng(seed + 9973);
   return {
@@ -54,6 +138,8 @@ function createRun(seed: number): RunState {
     routeConsequences: { ...DEFAULT_ROUTE_CONSEQUENCES },
     contentConsequences: { enemyAdapted: false, crewMemorialized: false, decodedArtifact: false, eliteRecruitUnlocked: false },
     deadCrewNames: [],
+    sessionFlags: {},
+    tutorialPerformance: null,
   };
 }
 
@@ -62,7 +148,7 @@ function createMissionFromZone(
   run: RunState,
   unlocks: UnlockRecord,
 ): GameState {
-  const zone = getZoneTemplate(zoneId);
+  const zone = adaptTutorialZoneForRun(getZoneTemplate(zoneId), run);
   const missionSeed = run.seed + run.zoneDepth * 7919;
   return gameEngine.createState({
     seed: missionSeed,
@@ -95,7 +181,7 @@ export function campaignReducer(
 
     case "START_RUN": {
       const seed = action.seed ?? Date.now();
-      const run = createRun(seed);
+      const run = normalizeRunState(createRun(seed));
       // Auto-select first zone (tier 1 is linear)
       run.currentZoneId = run.zoneGraph.start;
       return {
@@ -127,10 +213,28 @@ export function campaignReducer(
       // Bridge crew roster into mission
       mission.crewRoster = createCrewRoster(state.run.crew.map((c) => ({ ...c })));
       mission.stationEfficiency = computeStationEfficiency(mission.crewRoster);
+      mission.sessionFlags = {
+        ...mission.sessionFlags,
+        ...state.run.sessionFlags,
+      };
 
-      // Tutorial mode flag for training-ops zone
       if (state.run.currentZoneId === "training-ops") {
         mission.sessionFlags.tutorialMode = true;
+        mission.tutorialProgress = createGuidedProgress();
+      } else if (state.run.currentZoneId === "tutorial-supervised") {
+        mission.sessionFlags.tutorialMode = true;
+        mission.tutorialProgress = createSupervisedProgress(
+          state.run.tutorialPerformance ?? createTutorialPerformance(),
+        );
+      } else if (
+        state.run.currentZoneId === "patrol" &&
+        state.run.sessionFlags["tutorialGuidedComplete"] &&
+        state.run.sessionFlags["tutorialSupervisedComplete"]
+      ) {
+        mission.sessionFlags["tutorial:recallEnabled"] = true;
+        mission.tutorialProgress = createSupervisedProgress(
+          state.run.tutorialPerformance ?? createTutorialPerformance(),
+        );
       }
 
       // ─── Apply route consequences ───
@@ -220,6 +324,15 @@ export function campaignReducer(
       if (!state.mission || !state.run) return state;
 
       const nextMission = gameEngine.dispatch(state.mission, action.action);
+      const missionFlags = getPersistentMissionFlags(nextMission.sessionFlags);
+      const activeRun = {
+        ...state.run,
+        sessionFlags: {
+          ...state.run.sessionFlags,
+          ...missionFlags,
+        },
+        tutorialPerformance: nextMission.tutorialProgress?.performance ?? state.run.tutorialPerformance,
+      };
 
       // Check if mission just ended
       const justEnded =
@@ -237,6 +350,7 @@ export function campaignReducer(
             screen: "game-over",
             mission: nextMission,
             lastDebrief: debrief,
+            run: activeRun,
             // Preserve any new unlock record changes from the mission
             unlockRecord: nextMission.unlockRecord,
           };
@@ -296,7 +410,7 @@ export function campaignReducer(
         const recruitBonus = updatedRC.cleanZoneStreak >= 3 ? 3 : updatedRC.cleanZoneStreak >= 2 ? 2 : 1;
 
         const updatedRun: RunState = {
-          ...state.run,
+          ...activeRun,
           completedZones: [...state.run.completedZones, state.run.currentZoneId!],
           zoneDepth: state.run.zoneDepth + 1,
           salvage: state.run.salvage + debrief.salvageEarned,
@@ -307,6 +421,12 @@ export function campaignReducer(
           routeConsequences: updatedRC,
           contentConsequences: updatedCC,
           deadCrewNames: updatedDeadCrewNames,
+          sessionFlags: {
+            ...activeRun.sessionFlags,
+            ...(state.run.currentZoneId === "training-ops" ? { tutorialGuidedComplete: true } : {}),
+            ...(state.run.currentZoneId === "tutorial-supervised" ? { tutorialSupervisedComplete: true } : {}),
+          },
+          tutorialPerformance: nextMission.tutorialProgress?.performance ?? activeRun.tutorialPerformance,
         };
 
         // Check if this was the final zone
@@ -331,7 +451,11 @@ export function campaignReducer(
         };
       }
 
-      return { ...state, mission: nextMission };
+      return {
+        ...state,
+        mission: nextMission,
+        run: activeRun,
+      };
     }
 
     case "BUY_UPGRADE": {
@@ -438,7 +562,7 @@ export function campaignReducer(
 
     case "RESUME_RUN": {
       // Determine which screen to show based on run state
-      const resumedRun = action.run;
+      const resumedRun = normalizeRunState(action.run);
       const nextZones = resumedRun.currentZoneId
         ? [] // already has a zone selected
         : getAvailableNextZones(

@@ -1,5 +1,6 @@
 import { parseDialogue } from "./dialogue";
 import { CORE_GAME_MECHANICS, createGameEngine } from "./engine-runtime";
+import type { GameEnginePlugin } from "./engine-runtime";
 import { defaultUnlockRecord, mergeUnlockRecord } from "./storage";
 import type {
   AudioCue,
@@ -66,7 +67,16 @@ import {
   createCollapseWalls,
   LEVIATHAN_ROUTES,
 } from "./terrain";
-import { getCurrentStep, isActionAllowed, advanceTutorialProgress } from "./tutorial-steps";
+import {
+  advanceTutorialProgress,
+  getCurrentStep,
+  getLiveCommandFeedback,
+  isActionAllowed,
+  maybeRetryTutorialStep,
+  recordTutorialTransition,
+  skipCurrentTutorialStep,
+} from "./tutorial-steps";
+import { getOrpheusLine } from "./tutorial-voice";
 import {
   generateShipAmbient,
   getAmbientFlag,
@@ -204,6 +214,46 @@ function getWeakestLockAxis(lock: LockSolution): LockAxis | null {
 
 function getFireControlThreshold(state: GameState) {
   return state.loadoutMods.torpedoType === "guided" ? 74 : 88;
+}
+
+function getLockSignatureTarget(state: GameState, target: Contact, snapshot: HudSnapshot) {
+  if (!snapshot.visible) {
+    return 0;
+  }
+
+  const offBow = Math.abs(snapshot.relativeBearing);
+  const depthDelta = Math.abs(depthIndex(state.player.depth) - depthIndex(target.depth));
+  const sustainedReveal = Math.max(target.revealedTicks, state.targetId === target.id ? 3 : 0);
+  const rangeClarity =
+    snapshot.distance <= TORPEDO_RANGE * 0.6 ? 18 :
+    snapshot.distance <= TORPEDO_RANGE ? 12 :
+    snapshot.distance <= TORPEDO_RANGE * 1.15 ? 4 :
+    -12;
+  const aspectClarity =
+    offBow <= 10 ? 10 :
+    offBow <= 24 ? 6 :
+    offBow <= 40 ? 2 :
+    -6;
+  const depthClarity =
+    depthDelta === 0 ? 6 :
+    depthDelta === 1 ? 2 :
+    -10;
+  const pingClarity = state.recentPing > 0 ? 18 : 0;
+  const periscopeClarity = target.seenByPeriscope ? 20 : 0;
+  const sonarClarity = (state.stationEfficiency.sonar - 1) * 20;
+
+  return clamp(
+    30 +
+      sustainedReveal * 4 +
+      rangeClarity +
+      aspectClarity +
+      depthClarity +
+      pingClarity +
+      periscopeClarity +
+      sonarClarity,
+    20,
+    100,
+  );
 }
 
 function updateStoredLockProgress(state: GameState) {
@@ -3555,12 +3605,13 @@ function cycleTargetAdvanced(state: GameState) {
   const nextTarget = candidates[(currentIndex + 1) % candidates.length];
 
   state.targetId = nextTarget.contact.id;
+  const signatureTarget = getLockSignatureTarget(state, nextTarget.contact, nextTarget.snapshot);
   state.lockSolution = {
     targetId: nextTarget.contact.id,
     bearing: clamp(32 - Math.abs(nextTarget.snapshot.relativeBearing) * 0.45, 8, 36),
     range: clamp(36 - Math.max(0, nextTarget.snapshot.distance - TORPEDO_RANGE) * 0.7, 10, 42),
     depth: clamp(40 - Math.abs(depthIndex(state.player.depth) - depthIndex(nextTarget.contact.depth)) * 18, 8, 40),
-    signature: clamp(nextTarget.contact.revealedTicks * 7 + nextTarget.contact.detectionConfidence * 0.3 + (nextTarget.contact.seenByPeriscope ? 18 : 0), 14, 48),
+    signature: clamp(signatureTarget * 0.62, 20, 58),
     weakestAxis: null,
   };
   updateStoredLockProgress(state);
@@ -3605,14 +3656,7 @@ function updateLockAdvanced(state: GameState) {
   const depthDelta = Math.abs(depthIndex(state.player.depth) - depthIndex(target.depth));
   const batteryFactor = state.player.battery < 25 ? 0.55 : state.player.battery < 45 ? 0.78 : 1.0;
   const stressPenalty = state.player.stress > 75 ? 7 : state.player.stress > 60 ? 3 : 0;
-  const signatureTarget = clamp(
-    target.revealedTicks * 8 +
-      target.detectionConfidence * 0.32 +
-      (target.seenByPeriscope ? 20 : 0) +
-      (state.recentPing > 0 ? 12 : 0),
-    12,
-    100,
-  );
+  const signatureTarget = getLockSignatureTarget(state, target, snapshot);
   const bearingGain =
     offBow <= 10 ? 12 :
     offBow <= 24 ? 7 :
@@ -3628,7 +3672,7 @@ function updateLockAdvanced(state: GameState) {
   state.lockSolution.range = clamp(state.lockSolution.range + rangeGain * batteryFactor - stressPenalty * 0.35, 0, 100);
   state.lockSolution.depth = clamp(state.lockSolution.depth + depthGain - stressPenalty * 0.2, 0, 100);
   state.lockSolution.signature = clamp(
-    state.lockSolution.signature + (signatureTarget - state.lockSolution.signature) * 0.24 - stressPenalty * 0.15,
+    state.lockSolution.signature + (signatureTarget - state.lockSolution.signature) * 0.32 - stressPenalty * 0.15,
     0,
     100,
   );
@@ -3644,7 +3688,9 @@ function updateLockAdvanced(state: GameState) {
     if (weakestAxis === "bearing") problems.push(`bearing drift ${Math.round(offBow)}° off-bow`);
     if (weakestAxis === "range") problems.push(`range gate open at ${Math.round(snapshot.distance)}u`);
     if (weakestAxis === "depth") problems.push(`depth separation ${depthDelta} band${depthDelta === 1 ? "" : "s"}`);
-    if (weakestAxis === "signature") problems.push("contact picture too soft");
+    if (weakestAxis === "signature") {
+      problems.push(`contact picture too soft${state.recentPing > 0 ? "; hold the bow steady" : "; ping again or hold the bow steady"}`);
+    }
     if (batteryFactor < 1) problems.push(`battery ${Math.round(state.player.battery)}%`);
     if (stressPenalty > 0) problems.push(`stress ${Math.round(state.player.stress)}%`);
 
@@ -3690,7 +3736,11 @@ function fireTorpedoAdvanced(state: GameState) {
   if (state.lockProgress < lockThreshold) {
     const pct = Math.round(state.lockProgress);
     const weakestAxis = state.lockSolution.weakestAxis;
-    pushEntry(state, "terminal", "warning", `Solution incomplete (${pct}/${lockThreshold}%). Weakest axis: ${weakestAxis ?? "unknown"}.`);
+    const signatureHint =
+      weakestAxis === "signature"
+        ? ` ${state.recentPing > 0 ? "Keep the target steady and let the return sharpen." : "Ping again or keep the target steady to sharpen the return."}`
+        : "";
+    pushEntry(state, "terminal", "warning", `Solution incomplete (${pct}/${lockThreshold}%). Weakest axis: ${weakestAxis ?? "unknown"}.${signatureHint}`);
     return;
   }
 
@@ -3916,6 +3966,12 @@ function handleTerminalInput(state: GameState, input: string) {
     return;
   }
 
+  state.sessionFlags["tutorial:usedTerminal"] = true;
+  const lower = trimmed.toLowerCase();
+  if (lower === "crew" || lower.startsWith("crew")) {
+    state.sessionFlags["tutorial:viewedCrew"] = true;
+  }
+
   pushEntry(state, "captain", "info", `> ${trimmed}`);
 
   // Handle crew commands first (they need dynamic parameter parsing)
@@ -3958,8 +4014,13 @@ function handleTerminalInput(state: GameState, input: string) {
 
   switch (result.action.type) {
     case "PING":
-      applyPing(state);
-      state.behaviorProfile.pingsIssued++;
+      {
+        const cooldownBefore = state.pingCooldown;
+        applyPing(state);
+        if (state.pingCooldown > cooldownBefore) {
+          state.behaviorProfile.pingsIssued++;
+        }
+      }
       break;
     case "SET_VIEW":
       state.activeView = result.action.view;
@@ -3980,8 +4041,13 @@ function handleTerminalInput(state: GameState, input: string) {
       cycleTargetAdvanced(state);
       break;
     case "FIRE":
-      fireTorpedoAdvanced(state);
-      state.behaviorProfile.torpedoesFired++;
+      {
+        const torpedoesBefore = state.player.torpedoes;
+        fireTorpedoAdvanced(state);
+        if (state.player.torpedoes < torpedoesBefore) {
+          state.behaviorProfile.torpedoesFired += torpedoesBefore - state.player.torpedoes;
+        }
+      }
       break;
     case "QUIET":
       state.player.quietTicks = 16;
@@ -4159,6 +4225,10 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
     return createInitialState(action.seed ?? Date.now(), next.unlockRecord);
   }
 
+  if (action.type === "NO_OP") {
+    return next;
+  }
+
   // Tutorial action gating (guided mode)
   if (next.tutorialProgress?.mode === "guided" && action.type !== "TICK") {
     const step = getCurrentStep(next);
@@ -4166,22 +4236,25 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
       // Record the blocked action for visual feedback
       next.tutorialProgress.blockedAction = action.type;
       next.tutorialProgress.blockedAtTick = next.tick;
-      pushEntry(next, "terminal", "info", `ORPHEUS: ${step.instruction}`);
+      pushEntry(
+        next,
+        "terminal",
+        "info",
+        `ORPHEUS: ${getOrpheusLine("blocked", {
+          seed: next.seed,
+          tick: next.tick,
+          retryCount: next.tutorialProgress.retryCount,
+          skillRating: next.tutorialProgress.performance.skillRating,
+          currentSection: step.section ?? null,
+          completedSections: next.tutorialProgress.completedSections,
+        })} ${step.instruction}`,
+      );
       return next;
     }
     // Track non-TICK actions for stuck detection
-    if (action.type !== "SET_VIEW" && next.tutorialProgress) {
+    if (action.type !== "SET_VIEW" && action.type !== "TUTORIAL_SKIP_STEP" && next.tutorialProgress) {
       next.tutorialProgress.stuckTicks = 0;
       next.tutorialProgress.lastActionTick = next.tick;
-    }
-  }
-
-  // Set session flags for terminal input during tutorial
-  if (action.type === "TERMINAL_INPUT" && next.tutorialProgress) {
-    next.sessionFlags["tutorial:usedTerminal"] = true;
-    const lower = action.input.toLowerCase().trim();
-    if (lower === "crew" || lower.startsWith("crew")) {
-      next.sessionFlags["tutorial:viewedCrew"] = true;
     }
   }
 
@@ -4252,7 +4325,7 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
       }
       // Tutorial step advancement
       if (next.tutorialProgress) {
-        advanceTutorialProgress(next);
+        advanceTutorialProgress(next, state);
       }
       resolveVictory(next);
       resolveDepletion(next);
@@ -4313,7 +4386,13 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
       next.activeView = action.view;
       return next;
     case "PING":
-      applyPing(next);
+      {
+        const cooldownBefore = next.pingCooldown;
+        applyPing(next);
+        if (next.pingCooldown > cooldownBefore) {
+          next.behaviorProfile.pingsIssued++;
+        }
+      }
       return next;
     case "QUIET":
       {
@@ -4323,12 +4402,19 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
         next.player.quietTicks = quietTicks;
         pushEntry(next, "terminal", "info", `Quiet running engaged. Move like a rumor.${quietTicks < 15 ? " The watch is ragged - it will not hold for long." : ""}`);
       }
+      next.behaviorProfile.quietCommands++;
       return next;
     case "LOCK_TARGET":
       cycleTargetAdvanced(next);
       return next;
     case "FIRE":
-      fireTorpedoAdvanced(next);
+      {
+        const torpedoesBefore = next.player.torpedoes;
+        fireTorpedoAdvanced(next);
+        if (next.player.torpedoes < torpedoesBefore) {
+          next.behaviorProfile.torpedoesFired += torpedoesBefore - next.player.torpedoes;
+        }
+      }
       return next;
     case "DEPLOY_DECOY":
       deployDecoy(next);
@@ -4381,10 +4467,93 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
     case "FIRE_NOISEMAKER":
       fireNoisemakerTorpedo(next);
       return next;
+    case "TUTORIAL_SKIP_STEP":
+      if (skipCurrentTutorialStep(next)) {
+        return next;
+      }
+      return next;
     default:
       return next;
   }
 }
+
+const tutorialPlugin: GameEnginePlugin = {
+  id: "tutorial-guidance",
+  beforeDispatch({ state, action }) {
+    if (!state.tutorialProgress || state.tutorialProgress.mode !== "guided") {
+      return;
+    }
+
+    if (action.type === "TERMINAL_INPUT") {
+      const trimmed = action.input.trim();
+      if (trimmed.toLowerCase() === "skip" && state.tutorialProgress.skipAvailable) {
+        return { action: { type: "TUTORIAL_SKIP_STEP" } };
+      }
+
+      const feedback = getLiveCommandFeedback(state, action.input);
+      if (!feedback) {
+        return;
+      }
+
+      const prepared = structuredClone(state) as GameState;
+      const progress = prepared.tutorialProgress;
+      if (!progress) {
+        return;
+      }
+
+      if (feedback.valid) {
+        progress.commandFeedback = null;
+        progress.commandFeedbackTick = 0;
+        progress.latestToast = null;
+        progress.lastAcceptedCommand = trimmed;
+        return { state: prepared };
+      }
+
+      const voice = getOrpheusLine("validation", {
+        seed: prepared.seed,
+        tick: prepared.tick,
+        retryCount: progress.retryCount,
+        skillRating: progress.performance.skillRating,
+        currentSection: getCurrentStep(prepared)?.section ?? null,
+        completedSections: progress.completedSections,
+      });
+      const hint = feedback.hint ?? "Try again.";
+      progress.commandFeedback = feedback;
+      progress.commandFeedbackTick = prepared.tick;
+      progress.blockedAction = "TERMINAL_INPUT";
+      progress.blockedAtTick = prepared.tick;
+      progress.latestToast = {
+        kind: "validation",
+        lines: [voice, hint],
+        tick: prepared.tick,
+      };
+      progress.nudgeTick = prepared.tick;
+      pushEntry(prepared, "terminal", "warning", `ORPHEUS: ${voice} ${hint}`);
+      return {
+        state: prepared,
+        action: { type: "NO_OP" },
+      };
+    }
+  },
+  afterDispatch({ previousState, state, action }) {
+    if (!state.tutorialProgress) {
+      return state;
+    }
+
+    recordTutorialTransition(previousState, state);
+
+    if (
+      action.type !== "TICK" &&
+      action.type !== "NO_OP" &&
+      action.type !== "TUTORIAL_SKIP_STEP" &&
+      state.tutorialProgress.mode === "guided"
+    ) {
+      maybeRetryTutorialStep(previousState, state);
+    }
+
+    return state;
+  },
+};
 
 export const gameEngine = createGameEngine({
   createState(options = {}) {
@@ -4397,6 +4566,7 @@ export const gameEngine = createGameEngine({
   },
   reduce: reduceGameAction,
   mechanics: CORE_GAME_MECHANICS,
+  plugins: [tutorialPlugin],
 });
 
 export function createInitialState(

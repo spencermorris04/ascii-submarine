@@ -282,6 +282,136 @@ describe("game engine – core mechanics", () => {
     expect(next.contacts.find((c) => c.id === target.id)?.alive).toBe(false);
   });
 
+  it("solves fire control on a steady contact even when enemy detection confidence is zero", () => {
+    let state = createInitialState(71);
+    const target = state.contacts.find((c) => c.type === "submarine");
+    if (!target) throw new Error("expected submarine");
+
+    state.contacts = [target];
+    state.player.heading = 0;
+    state.player.stress = 0;
+    state.player.battery = 100;
+    target.x = state.player.x + 40;
+    target.y = state.player.y;
+    target.speed = 0;
+    target.depth = state.player.depth;
+    target.revealedTicks = 3;
+    target.detectionConfidence = 0;
+    target.alertLevel = 0;
+    target.aiState = "search";
+
+    state = gameReducer(state, { type: "LOCK_TARGET" });
+    state.recentPing = 0;
+    state.contacts[0]!.revealedTicks = 3;
+    state.contacts[0]!.detectionConfidence = 0;
+
+    for (let i = 0; i < 12; i += 1) {
+      state = gameReducer(state, { type: "TICK" });
+    }
+
+    expect(state.lockSolution.signature).toBeGreaterThanOrEqual(52);
+    expect(state.lockProgress).toBeGreaterThanOrEqual(88);
+  });
+
+  it("builds the same lock signature regardless of enemy detection confidence", () => {
+    const lowConfidenceState = createInitialState(72);
+    const highConfidenceState = createInitialState(72);
+    const lowTarget = lowConfidenceState.contacts.find((c) => c.type === "submarine");
+    const highTarget = highConfidenceState.contacts.find((c) => c.type === "submarine");
+    if (!lowTarget || !highTarget) throw new Error("expected submarine");
+
+    for (const [state, target, confidence] of [
+      [lowConfidenceState, lowTarget, 0],
+      [highConfidenceState, highTarget, 95],
+    ] as const) {
+      state.contacts = [target];
+      state.player.heading = 0;
+      state.player.stress = 0;
+      state.player.battery = 100;
+      target.x = state.player.x + 36;
+      target.y = state.player.y;
+      target.speed = 0;
+      target.depth = state.player.depth;
+      target.revealedTicks = 3;
+      target.detectionConfidence = confidence;
+      target.alertLevel = 0;
+      target.aiState = "search";
+    }
+
+    const lowNext = gameReducer(lowConfidenceState, { type: "LOCK_TARGET" });
+    const highNext = gameReducer(highConfidenceState, { type: "LOCK_TARGET" });
+
+    expect(lowNext.lockSolution.signature).toBeCloseTo(highNext.lockSolution.signature, 8);
+    expect(lowNext.lockProgress).toBeCloseTo(highNext.lockProgress, 8);
+  });
+
+  it("warns how to recover when firing with a weak signature solution", () => {
+    const state = createInitialState(73);
+    const target = state.contacts.find((c) => c.type === "submarine");
+    if (!target) throw new Error("expected submarine");
+
+    target.x = state.player.x + 40;
+    target.y = state.player.y;
+    target.depth = state.player.depth;
+    target.revealedTicks = 3;
+    state.targetId = target.id;
+    state.lockSolution = {
+      targetId: target.id,
+      bearing: 90,
+      range: 88,
+      depth: 92,
+      signature: 28,
+      weakestAxis: "signature",
+    };
+    state.lockProgress = 70;
+    state.recentPing = 0;
+
+    const torpedoesBefore = state.player.torpedoes;
+    const next = gameReducer(state, { type: "FIRE" });
+    const warning = next.transcript[next.transcript.length - 1]?.text ?? "";
+
+    expect(warning).toContain("Weakest axis: signature");
+    expect(warning).toContain("Ping again or keep the target steady");
+    expect(next.player.torpedoes).toBe(torpedoesBefore);
+  });
+
+  it("emits weak-signature coaching during lock updates when the picture stays soft", () => {
+    const state = createInitialState(74);
+    const target = state.contacts.find((c) => c.type === "submarine");
+    if (!target) throw new Error("expected submarine");
+
+    state.contacts = [target];
+    state.player.heading = 0;
+    state.player.stress = 0;
+    target.x = state.player.x + 49;
+    target.y = state.player.y + 71;
+    target.speed = 0;
+    target.depth = state.player.depth;
+    target.revealedTicks = 3;
+    target.alertLevel = 0;
+    target.detectionConfidence = 0;
+    target.aiState = "search";
+    state.targetId = target.id;
+    state.lockSolution = {
+      targetId: target.id,
+      bearing: 100,
+      range: 100,
+      depth: 100,
+      signature: 26,
+      weakestAxis: "signature",
+    };
+    state.lockProgress = 82;
+    state.tick = 17;
+
+    const next = gameReducer(state, { type: "TICK" });
+    const warning = [...next.transcript]
+      .reverse()
+      .find((entry) => entry.text.includes("Fire control weak on signature"))?.text ?? "";
+
+    expect(warning).toContain("Fire control weak on signature");
+    expect(warning).toContain("ping again or hold the bow steady");
+  });
+
   it("reaches extraction after all objectives are complete", () => {
     const state = createInitialState(99);
     state.phase = "extraction";

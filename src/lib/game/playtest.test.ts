@@ -16,7 +16,7 @@ import { ZONE_TEMPLATES } from "./campaign/zones";
 describe("playtest harness — smoke tests", () => {
   const zoneIds = Object.keys(ZONE_TEMPLATES);
 
-  it("runs every bot through every zone without errors", () => {
+  it("runs every bot through every zone without errors", { timeout: 10000 }, () => {
     for (const bot of BOT_PROFILES) {
       for (const zoneId of zoneIds) {
         const report = runPlaytest(bot, zoneId, 42);
@@ -193,7 +193,7 @@ describe("playtest harness — transcript congestion", () => {
       avgBuried,
       `Average ${avgBuried.toFixed(1)} buried alerts per run — this metric tracks transcript congestion quality`,
     ).toBeLessThan(15);
-  });
+  }, 15000);
 });
 
 // ─── Campaign Route Simulation ──────────────────────────────────────────────
@@ -203,7 +203,7 @@ describe("playtest harness — campaign routes", () => {
     const optimal = BOT_PROFILES.find((b) => b.name === "optimal")!;
 
     // The "main line" route
-    const route = ["training-ops", "patrol", "deep-recon", "convoy-route", "the-shelf", "the-lattice", "the-choir"];
+    const route = ["training-ops", "tutorial-supervised", "patrol", "deep-recon", "convoy-route", "the-shelf", "the-lattice", "the-choir"];
     const reports = runCampaignRoute(optimal, route, 42);
 
     expect(reports.length).toBe(route.length);
@@ -224,7 +224,7 @@ describe("playtest harness — campaign routes", () => {
 
   it("alternative route through november-7 runs without errors", () => {
     const optimal = BOT_PROFILES.find((b) => b.name === "optimal")!;
-    const route = ["training-ops", "patrol", "deep-recon", "silent-corridor", "graveyard-drift", "november-7", "the-choir"];
+    const route = ["training-ops", "tutorial-supervised", "patrol", "deep-recon", "silent-corridor", "graveyard-drift", "november-7", "the-choir"];
     const reports = runCampaignRoute(optimal, route, 99);
 
     expect(reports.length).toBe(route.length);

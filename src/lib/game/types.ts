@@ -722,10 +722,26 @@ export interface TutorialStep {
   highlightGauge?: string;
   /** Ghost text to show in the terminal input placeholder during this step */
   ghostText?: string | ((state: GameState) => string);
+  /** Guided command lessons can validate terminal input before it is accepted. */
+  expectedCommand?: string | string[];
+  commandValidator?: (input: string, state: GameState) => TutorialCommandValidationResult;
   /** Section this step belongs to (for milestone celebrations) */
   section?: TutorialSection;
   /** Escalating help messages when stuck (shown at 40/70/100+ stuck ticks) */
   stuckHelp?: string[];
+  /** Focused "why this matters" explanation shown from the tutorial help overlay. */
+  tacticalWhy?: string | string[];
+  /** Mark a step as retryable from a stored game-state checkpoint. */
+  checkpoint?: boolean;
+  /** If this returns a reason key, the tutorial rewinds to the checkpoint and retries. */
+  failureCondition?: (prev: GameState, next: GameState) => string | null;
+  /** Optional per-reason coaching lines used after a checkpoint retry. */
+  failureCoaching?: Record<string, string[]>;
+  /** Adaptive overrides applied from the current tutorial skill rating. */
+  difficultyScaling?: {
+    easy?: TutorialStepOverride;
+    hard?: TutorialStepOverride;
+  };
   allowedActions: Array<GameAction["type"]> | "all";
   completionCondition: (state: GameState) => boolean;
   autoAdvanceDelay?: number;
@@ -735,6 +751,55 @@ export interface TutorialStep {
 }
 
 export type TutorialSection = "orientation" | "movement" | "combat" | "stealth" | "terminal" | "crew" | "evasion" | "extraction";
+
+export interface TutorialStepOverride {
+  instruction?: string;
+  detail?: string[];
+  highlightKeys?: string[];
+  highlightGauge?: string;
+  ghostText?: string | ((state: GameState) => string);
+  expectedCommand?: string | string[];
+  commandValidator?: (input: string, state: GameState) => TutorialCommandValidationResult;
+  section?: TutorialSection;
+  stuckHelp?: string[];
+  tacticalWhy?: string | string[];
+  checkpoint?: boolean;
+  failureCondition?: (prev: GameState, next: GameState) => string | null;
+  failureCoaching?: Record<string, string[]>;
+  allowedActions?: Array<GameAction["type"]> | "all";
+  completionCondition?: (state: GameState) => boolean;
+  autoAdvanceDelay?: number;
+  minTick?: number;
+  waypointTarget?: "nearest-contact" | "extraction";
+}
+
+export interface TutorialCommandValidationResult {
+  valid: boolean;
+  hint?: string;
+  ghostText?: string | null;
+}
+
+export interface TutorialPerformance {
+  stepsCompleted: number;
+  avgCompletionTicks: number;
+  retriesTotal: number;
+  damagesTaken: number;
+  missedShots: number;
+  skillRating: number;
+}
+
+export interface TutorialToast {
+  kind: "nudge" | "recall" | "retry" | "validation";
+  lines: string[];
+  tick: number;
+}
+
+export interface RecallTrigger {
+  id: string;
+  condition: (state: GameState) => boolean;
+  message: string;
+  flag: string;
+}
 
 export interface TutorialNudge {
   id: string;
@@ -751,6 +816,7 @@ export interface TutorialProgress {
   mode: "guided" | "supervised";
   currentStepIndex: number;
   stepCompletedTick: number | null;
+  stepEnteredTick: number;
   nudgeTick: number;
   completedStepIds: string[];
   stuckTicks: number;
@@ -767,6 +833,19 @@ export interface TutorialProgress {
   demonstratedSkills?: Record<string, boolean>;
   /** Nudge escalation counters: nudgeId → number of times condition was met */
   nudgeEscalation?: Record<string, number>;
+  /** Rolling measure of how the player is performing across tutorial steps. */
+  performance: TutorialPerformance;
+  /** Snapshot used for checkpoint retries. Stored without nested checkpoint snapshots. */
+  checkpointSnapshot?: GameState | null;
+  checkpointStepId?: string | null;
+  retryCount: number;
+  retriesByStep?: Record<string, number>;
+  lastFailureReason?: string | null;
+  skipAvailable?: boolean;
+  lastAcceptedCommand?: string | null;
+  commandFeedback?: TutorialCommandValidationResult | null;
+  commandFeedbackTick?: number;
+  latestToast?: TutorialToast | null;
 }
 
 export interface LoadoutMods {
@@ -784,6 +863,7 @@ export const DEFAULT_LOADOUT_MODS: LoadoutMods = {
 };
 
 export type GameAction =
+  | { type: "NO_OP" }
   | { type: "TICK" }
   | { type: "TURN"; delta: number }
   | { type: "SET_SPEED"; speed: SpeedMode }
@@ -810,6 +890,7 @@ export type GameAction =
   | { type: "KNUCKLE_TURN" }
   | { type: "TOGGLE_PASSIVE_SONAR" }
   | { type: "FIRE_NOISEMAKER" }
+  | { type: "TUTORIAL_SKIP_STEP" }
   | { type: "SET_SETTINGS"; settings: Partial<GameSettings> };
 
 // ─── Campaign types ──────────────────────────────────────────────────────────
@@ -915,6 +996,10 @@ export interface RunState {
   contentConsequences: ContentConsequences;
   // Names of all crew lost this run (for memorial references)
   deadCrewNames: string[];
+  // Campaign-spanning tutorial and recall flags bridged into mission sessionFlags.
+  sessionFlags: Record<string, boolean>;
+  // Performance carries from guided training into the supervised tutorial mission.
+  tutorialPerformance: TutorialPerformance | null;
 }
 
 export interface RouteConsequences {

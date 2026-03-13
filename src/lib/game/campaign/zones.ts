@@ -64,6 +64,55 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
     routeHint: "Training patrol. One target. ORPHEUS will walk you through the basics.",
   },
 
+  "tutorial-supervised": {
+    id: "tutorial-supervised",
+    tier: 0,
+    name: "Supervised Exercise",
+    briefing: [
+      "Second training sortie. ORPHEUS is stepping back to evaluate your judgment under pressure.",
+      "Three hostiles are operating in the exercise box. Clear them, then extract without letting the situation unravel.",
+      "Expect fewer prompts. You are meant to remember the basics: ping, lock, fire, manage noise, and keep enough battery to get home.",
+      "ORPHEUS will adapt the scenario to your performance. Clean fundamentals buy you a sharper test. Struggles buy you breathing room.",
+    ],
+    enemies: [
+      { type: "submarine", label: "Exercise Contact Alpha", depth: "deep", behavior: "patrol", speed: 0.95, hp: 2, spawnMin: 35, spawnMax: 85 },
+      { type: "submarine", label: "Exercise Contact Beta", depth: "abyss", behavior: "patrol", speed: 0.9, hp: 2, spawnMin: 55, spawnMax: 110 },
+      { type: "boat", label: "Exercise Relay Boat", depth: "surface", behavior: "surface-run", speed: 1.2, hp: 1, spawnMin: 40, spawnMax: 90 },
+    ],
+    obstacles: [
+      { label: "Training Reef", depth: "deep", spawnMin: 18, spawnMax: 70 },
+      { label: "Collapsed Buoy Net", depth: "periscope", spawnMin: 24, spawnMax: 80 },
+      { label: "Basalt Shelf", depth: "abyss", spawnMin: 30, spawnMax: 95 },
+    ],
+    requiredKills: { subs: 2, boats: 1 },
+    extractionOffset: { x: TERRAIN_LANDMARKS.swGrotto.x, y: TERRAIN_LANDMARKS.swGrotto.y },
+    monsterPresence: "none",
+    corruptionGain: 0,
+    baseSalvage: 0,
+    familyConfig: { family: "patrol-hunt" },
+    debriefNarrative: {
+      "clean-extraction": [
+        "Exercise box cleared. Extraction corridor reached without meaningful pursuit.",
+        "ORPHEUS notes: the fundamentals held when the handrails came off. That is the point of training.",
+        "You are cleared for live patrol operations.",
+      ],
+      "compromised-extraction": [
+        "Targets neutralized, but the exercise degraded into a noisy withdrawal.",
+        "ORPHEUS notes: mission success counts. So does how expensive it felt.",
+        "Patrol command still signs off on deployment, with recommendations.",
+      ],
+      "destroyed": [
+        "Hull failure during supervised exercise.",
+        "ORPHEUS analysis: the basics were available. They just were not applied in time.",
+      ],
+      "depleted": [
+        "Battery collapse during supervised exercise.",
+        "ORPHEUS analysis: training ends where power planning ends.",
+      ],
+    },
+    routeHint: "Required follow-up exercise. ORPHEUS intervenes only when you truly need it.",
+  },
+
   // ─── Tier 1: Linear Military ──────────────────────────────────────────────
 
   "patrol": {
@@ -588,7 +637,8 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
 export const ZONE_GRAPH: ZoneGraph = {
   start: "training-ops",
   edges: {
-    "training-ops": ["patrol"],
+    "training-ops": ["tutorial-supervised"],
+    "tutorial-supervised": ["patrol"],
     "patrol": ["deep-recon"],
     "deep-recon": ["convoy-route", "the-trench", "silent-corridor"],
     "convoy-route": ["the-shelf", "graveyard-drift", "pressure-front"],

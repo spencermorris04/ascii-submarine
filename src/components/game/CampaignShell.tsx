@@ -293,7 +293,7 @@ function CampaignMap({
                   else if (isSelected) cardClass = styles.zoneCardSelected;
                   else if (isLocked) cardClass = styles.zoneCardLocked;
 
-                  const isTutorialZone = zone.id.includes("tutorial");
+                  const isTutorialZone = zone.tier === 0;
 
                   return (
                     <div
@@ -641,8 +641,10 @@ function DebriefScreen({
   onAction: (a: CampaignAction) => void;
 }) {
   const debrief = state.lastDebrief!;
-  const isTutorialDebrief = debrief.zoneName.toLowerCase().includes("tutorial")
-    || debrief.zoneName.toLowerCase().includes("training");
+  const isTutorialDebrief = state.run?.currentZoneId
+    ? getZoneTemplate(state.run.currentZoneId).tier === 0
+    : debrief.zoneName.toLowerCase().includes("tutorial")
+      || debrief.zoneName.toLowerCase().includes("training");
 
   const familyLabel =
     debrief.family === "silent-transit" ? "Stealth Transit"

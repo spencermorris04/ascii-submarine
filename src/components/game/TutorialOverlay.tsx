@@ -37,6 +37,7 @@ interface TutorialOverlayProps {
   currentDetail: string[];
   highlightKeys?: string[];
   highlightGauge?: string;
+  tacticalWhy?: string[];
   totalSteps: number;
   isStepComplete: boolean;
   blockedAction?: string | null;
@@ -48,6 +49,7 @@ interface TutorialOverlayProps {
 
 interface ToastItem {
   id: number;
+  kind: "nudge" | "recall" | "retry" | "validation";
   message: string[];
 }
 
@@ -60,6 +62,7 @@ export function TutorialOverlay({
   currentInstruction,
   currentDetail,
   highlightKeys,
+  tacticalWhy,
   totalSteps,
   isStepComplete,
   blockedAction,
@@ -68,7 +71,7 @@ export function TutorialOverlay({
 }: TutorialOverlayProps) {
   // ── Supervised mode toast management ──
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const prevNudgeTickRef = useRef(tutorialProgress.nudgeTick);
+  const prevToastTickRef = useRef(tutorialProgress.latestToast?.tick ?? 0);
 
   // ── Blocked action feedback ──
   const [blockedLabel, setBlockedLabel] = useState<string | null>(null);
@@ -86,18 +89,18 @@ export function TutorialOverlay({
     return () => clearTimeout(timer);
   }, [blockedAction, blockedAtTick]);
 
-  // When nudgeTick changes in supervised mode, add a toast
+  // When latestToast changes in supervised mode, add a toast
   useEffect(() => {
     if (tutorialProgress.mode !== "supervised") return;
-    if (tutorialProgress.nudgeTick === prevNudgeTickRef.current) return;
-    prevNudgeTickRef.current = tutorialProgress.nudgeTick;
-
-    if (!currentInstruction) return;
+    if (!tutorialProgress.latestToast) return;
+    if (tutorialProgress.latestToast.tick === prevToastTickRef.current) return;
+    prevToastTickRef.current = tutorialProgress.latestToast.tick;
 
     const id = ++toastIdCounter;
     const newToast: ToastItem = {
       id,
-      message: currentDetail.length > 0 ? currentDetail : [currentInstruction],
+      kind: tutorialProgress.latestToast.kind,
+      message: tutorialProgress.latestToast.lines,
     };
 
     setToasts((prev) => {
@@ -111,7 +114,7 @@ export function TutorialOverlay({
     }, 6000);
 
     return () => clearTimeout(timer);
-  }, [tutorialProgress.nudgeTick, tutorialProgress.mode, currentInstruction, currentDetail]);
+  }, [tutorialProgress.latestToast, tutorialProgress.mode]);
 
   // ── Celebration banner ──
   const [showCelebration, setShowCelebration] = useState<string | null>(null);
@@ -135,6 +138,8 @@ export function TutorialOverlay({
     const progressPct = totalSteps > 0
       ? ((tutorialProgress.currentStepIndex) / totalSteps) * 100
       : 0;
+    const latestToast = tutorialProgress.latestToast;
+    const showGuidedToast = latestToast && (latestToast.kind === "retry" || latestToast.kind === "validation");
 
     return (
       <div className={styles.guidedPanel}>
@@ -176,6 +181,21 @@ export function TutorialOverlay({
           </div>
         )}
 
+        {!isStepComplete && (tutorialProgress.retryCount > 0 || tutorialProgress.skipAvailable) && (
+          <div className={styles.guidedMetaRow}>
+            {tutorialProgress.retryCount > 0 && (
+              <div className={styles.guidedMetaItem}>
+                RETRY {tutorialProgress.retryCount} / 3
+              </div>
+            )}
+            {tutorialProgress.skipAvailable && (
+              <div className={styles.guidedMetaItem}>
+                TYPE SKIP TO MOVE ON
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Key badges */}
         {!isStepComplete && highlightKeys && highlightKeys.length > 0 && (
           <div className={styles.keyBadges}>
@@ -183,6 +203,16 @@ export function TutorialOverlay({
               <span key={key} className={styles.keyBadge}>
                 {KEY_DISPLAY[key] ?? key.toUpperCase()}
               </span>
+            ))}
+          </div>
+        )}
+
+        {!isStepComplete && showGuidedToast && (
+          <div className={styles.guidedAssist}>
+            {latestToast.lines.map((line, i) => (
+              <div key={i} className={styles.guidedAssistLine}>
+                {line}
+              </div>
             ))}
           </div>
         )}
@@ -197,6 +227,12 @@ export function TutorialOverlay({
                 — try {highlightKeys.map((k) => KEY_DISPLAY[k] ?? k.toUpperCase()).join(" or ")}
               </span>
             )}
+          </div>
+        )}
+
+        {!isStepComplete && tacticalWhy && tacticalWhy.length > 0 && (
+          <div className={styles.whyPrompt}>
+            Press ? for why this matters.
           </div>
         )}
 
@@ -216,7 +252,9 @@ export function TutorialOverlay({
       <div className={styles.toastContainer}>
         {toasts.map((toast) => (
           <div key={toast.id} className={styles.toast}>
-            <div className={styles.toastPrefix}>ORPHEUS HINT:</div>
+            <div className={styles.toastPrefix}>
+              {toast.kind === "recall" ? "ORPHEUS RECALL:" : "ORPHEUS HINT:"}
+            </div>
             <div className={styles.toastMessage}>
               {toast.message.map((line, i) => (
                 <div key={i}>{line}</div>

@@ -130,6 +130,7 @@ describe("tutorial engine integration", () => {
   it("supervised mode fires nudges appropriately", () => {
     let state = createInitialState(42);
     state.tutorialProgress = createSupervisedProgress();
+    state.sessionFlags.tutorialMode = true;
     // Tick forward without acting — by tick 25, nudge-ping should fire
     state = tick(state, 25);
     const nudgeEntries = state.transcript.filter((e) => e.text.includes("sonar ping"));
@@ -140,11 +141,87 @@ describe("tutorial engine integration", () => {
   it("supervised nudge does not re-fire after flag is set", () => {
     let state = createInitialState(42);
     state.tutorialProgress = createSupervisedProgress();
+    state.sessionFlags.tutorialMode = true;
     state = tick(state, 25); // fires nudge-ping
     const countBefore = state.transcript.filter((e) => e.text.includes("sonar ping")).length;
     state = tick(state, 10);
     const countAfter = state.transcript.filter((e) => e.text.includes("sonar ping")).length;
     expect(countAfter).toBe(countBefore);
+  });
+
+  it("guided terminal lessons block invalid commands with inline correction", () => {
+    const statusIdx = GUIDED_STEPS.findIndex((s) => s.id === "terminal-status");
+    let state = makeGuidedState(statusIdx);
+
+    state = dispatch(state, { type: "TERMINAL_INPUT", input: "stats" });
+
+    expect(state.tutorialProgress!.commandFeedback?.hint).toContain("Try 'status'");
+    expect(state.tutorialProgress!.latestToast?.kind).toBe("validation");
+    expect(state.sessionFlags["tutorial:usedTerminal"]).not.toBe(true);
+  });
+
+  it("guided lock lesson advances once a guided torpedo reaches the live ready threshold", () => {
+    const waitLockIdx = GUIDED_STEPS.findIndex((s) => s.id === "wait-lock");
+    let state = makeGuidedState(waitLockIdx);
+    state.loadoutMods.torpedoType = "guided";
+    state.lockProgress = 74;
+
+    state = tick(state, 3);
+
+    expect(state.tutorialProgress!.currentStepIndex).toBe(waitLockIdx + 1);
+    expect(state.tutorialProgress!.completedStepIds).toContain("wait-lock");
+  });
+
+  it("guided lock lesson does not advance below the standard fire threshold", () => {
+    const waitLockIdx = GUIDED_STEPS.findIndex((s) => s.id === "wait-lock");
+    let state = makeGuidedState(waitLockIdx);
+    state.lockProgress = 87;
+
+    state = dispatch(state, { type: "TICK" });
+
+    expect(state.tutorialProgress!.currentStepIndex).toBe(waitLockIdx);
+    expect(state.tutorialProgress!.stepCompletedTick).toBeNull();
+  });
+
+  it("guided fire step surfaces weak-signature recovery hints without spending a torpedo", () => {
+    const fireIdx = GUIDED_STEPS.findIndex((s) => s.id === "fire");
+    let state = makeGuidedState(fireIdx);
+    const target = state.contacts.find((contact) => contact.type === "submarine");
+    if (!target) throw new Error("expected submarine");
+
+    target.x = state.player.x + 32;
+    target.y = state.player.y;
+    target.depth = state.player.depth;
+    target.revealedTicks = 3;
+    state.targetId = target.id;
+    state.lockSolution = {
+      targetId: target.id,
+      bearing: 92,
+      range: 90,
+      depth: 92,
+      signature: 30,
+      weakestAxis: "signature",
+    };
+    state.lockProgress = 68;
+    state.recentPing = 0;
+    const torpedoesBefore = state.player.torpedoes;
+    const transcriptLen = state.transcript.length;
+
+    state = dispatch(state, { type: "FIRE" });
+
+    const newEntries = state.transcript.slice(transcriptLen).map((entry) => entry.text).join(" ");
+    expect(newEntries).toContain("Weakest axis: signature");
+    expect(newEntries).toContain("Ping again or keep the target steady");
+    expect(state.player.torpedoes).toBe(torpedoesBefore);
+  });
+
+  it("typing skip advances a stuck guided step once skip is available", () => {
+    let state = makeGuidedState(1);
+    state.tutorialProgress!.skipAvailable = true;
+
+    state = dispatch(state, { type: "TERMINAL_INPUT", input: "skip" });
+
+    expect(state.tutorialProgress!.currentStepIndex).toBe(2);
   });
 
   it("blocked action adds hint to transcript", () => {

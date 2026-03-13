@@ -3756,6 +3756,26 @@
   background: rgba(4, 16, 12, 0.9);
 }
 
+.tutorialCommandRail {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0 0.75rem 0.45rem;
+  flex-wrap: wrap;
+}
+
+.tutorialCommandHint {
+  color: rgba(255, 206, 142, 0.88);
+  font-size: 0.64rem;
+  letter-spacing: 0.05em;
+}
+
+.tutorialCommandGhost {
+  color: rgba(123, 255, 182, 0.68);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+}
+
 .controlsRow {
   border-top: 0;
 }
@@ -3845,6 +3865,34 @@
   border: 1px solid rgba(133, 255, 196, 0.25);
   box-shadow: 0 0 40px rgba(39, 177, 124, 0.2);
   padding: 1rem 1.2rem;
+}
+
+.tutorialWhyPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.tutorialWhyLead {
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgba(255, 153, 0, 0.28);
+  background: rgba(34, 18, 0, 0.42);
+  color: rgba(255, 224, 184, 0.9);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.tutorialWhyList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  color: rgba(210, 255, 235, 0.84);
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+
+.tutorialWhyList p {
+  margin: 0;
 }
 
 .helpHeader {

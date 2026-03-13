@@ -7,9 +7,11 @@ import {
   isActionAllowed,
   advanceTutorialProgress,
   checkSupervisedNudges,
+  checkRecallTriggers,
   createGuidedProgress,
   createSupervisedProgress,
   getGhostText,
+  maybeRetryTutorialStep,
   trackDemonstratedSkills,
   buildSkillsChecklist,
   TUTORIAL_SKILLS,
@@ -32,6 +34,7 @@ function makeGuidedState(stepIndex = 0): GameState {
 function makeSupervisedState(): GameState {
   const state = createInitialState(42);
   state.tutorialProgress = createSupervisedProgress();
+  state.sessionFlags.tutorialMode = true;
   return state;
 }
 
@@ -84,6 +87,40 @@ describe("tutorial step definitions", () => {
 
   it("has exactly 15 supervised nudges", () => {
     expect(SUPERVISED_NUDGES.length).toBe(15);
+  });
+
+  it("explains signature recovery and advances at the live fire threshold", () => {
+    const lockStep = GUIDED_STEPS.find((step) => step.id === "lock");
+    const waitLockStep = GUIDED_STEPS.find((step) => step.id === "wait-lock");
+    const fireStep = GUIDED_STEPS.find((step) => step.id === "fire");
+
+    if (!lockStep || !waitLockStep || !fireStep) {
+      throw new Error("expected combat tutorial steps");
+    }
+
+    const combinedText = [
+      ...lockStep.detail,
+      ...waitLockStep.detail,
+      ...fireStep.detail,
+      ...(Array.isArray(lockStep.tacticalWhy) ? lockStep.tacticalWhy : [lockStep.tacticalWhy ?? ""]),
+      ...(Array.isArray(waitLockStep.tacticalWhy) ? waitLockStep.tacticalWhy : [waitLockStep.tacticalWhy ?? ""]),
+      ...(Array.isArray(fireStep.tacticalWhy) ? fireStep.tacticalWhy : [fireStep.tacticalWhy ?? ""]),
+    ].join(" ");
+
+    expect(combinedText).toMatch(/signature/i);
+    expect(combinedText).toMatch(/ping/i);
+
+    const standardState = makeGuidedState(GUIDED_STEPS.findIndex((step) => step.id === "wait-lock"));
+    standardState.lockProgress = 88;
+    expect(waitLockStep.completionCondition(standardState)).toBe(true);
+
+    standardState.lockProgress = 87;
+    expect(waitLockStep.completionCondition(standardState)).toBe(false);
+
+    const guidedState = makeGuidedState(GUIDED_STEPS.findIndex((step) => step.id === "wait-lock"));
+    guidedState.loadoutMods.torpedoType = "guided";
+    guidedState.lockProgress = 74;
+    expect(waitLockStep.completionCondition(guidedState)).toBe(true);
   });
 });
 
@@ -293,7 +330,7 @@ describe("checkSupervisedNudges", () => {
     state.tick = 25;
     const result = checkSupervisedNudges(state);
     expect(result.entries.length).toBeGreaterThan(0);
-    expect(result.entries[0].text).toContain("sonar ping");
+    expect(result.entries.some((e) => e.text.includes("sonar ping"))).toBe(true);
     expect(result.flags).toContain("nudge:ping");
   });
 
@@ -516,7 +553,7 @@ describe("graduated nudge escalation", () => {
     advanceTutorialProgress(state);
     const newEntries = state.transcript.slice(transcriptLen);
     // Should fire escalation message
-    expect(newEntries.some((e) => e.text.includes("still haven't pinged"))).toBe(true);
+    expect(newEntries.some((e) => e.text.includes("still have not pinged"))).toBe(true);
     expect(state.tutorialProgress!.nudgeEscalation!["nudge-ping"]).toBe(2);
   });
 
@@ -532,6 +569,88 @@ describe("graduated nudge escalation", () => {
     const newEntries = state.transcript.slice(transcriptLen);
     // Should NOT escalate yet (only 12 ticks since initial, need 25)
     expect(newEntries.filter((e) => e.text.includes("still haven't pinged")).length).toBe(0);
+  });
+});
+
+describe("checkpoint retries and recall triggers", () => {
+  it("restores checkpoint state after a failed lock drill and enables skip after repeated failures", () => {
+    const waitLockIdx = GUIDED_STEPS.findIndex((s) => s.id === "wait-lock");
+    const state = makeGuidedState(waitLockIdx);
+    state.targetId = "sub-1";
+    state.lockProgress = 42;
+    state.tutorialProgress!.checkpointStepId = "wait-lock";
+    state.tutorialProgress!.checkpointSnapshot = structuredClone(state);
+
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const previous = structuredClone(state);
+      previous.lockProgress = 42;
+      previous.targetId = "sub-1";
+      state.lockProgress = 0;
+      state.targetId = null;
+
+      expect(maybeRetryTutorialStep(previous, state)).toBe(true);
+      expect(state.lockProgress).toBe(42);
+      expect(state.targetId).toBe("sub-1");
+      expect(state.tutorialProgress!.retryCount).toBe(attempt);
+    }
+
+    expect(state.tutorialProgress!.skipAvailable).toBe(true);
+    expect(state.tutorialProgress!.latestToast?.kind).toBe("retry");
+  });
+
+  it("retries the fire drill with weak-signature coaching after a soft shot", () => {
+    const fireIdx = GUIDED_STEPS.findIndex((s) => s.id === "fire");
+    const state = makeGuidedState(fireIdx);
+    const target = state.contacts.find((contact) => contact.type === "submarine");
+    if (!target) throw new Error("expected submarine");
+
+    target.x = state.player.x + 26;
+    target.y = state.player.y;
+    target.depth = state.player.depth;
+    target.revealedTicks = 3;
+    state.targetId = target.id;
+    state.player.heading = 0;
+    state.player.noise = 10;
+    state.lockSolution = {
+      targetId: target.id,
+      bearing: 94,
+      range: 90,
+      depth: 92,
+      signature: 42,
+      weakestAxis: "signature",
+    };
+    state.lockProgress = 78;
+    state.tutorialProgress!.checkpointStepId = "fire";
+    state.tutorialProgress!.checkpointSnapshot = structuredClone(state);
+
+    const previous = structuredClone(state);
+    const torpedoesBefore = state.player.torpedoes;
+    state.behaviorProfile.torpedoesFired = previous.behaviorProfile.torpedoesFired + 1;
+    state.player.torpedoes -= 1;
+
+    expect(maybeRetryTutorialStep(previous, state)).toBe(true);
+    expect(state.player.torpedoes).toBe(torpedoesBefore);
+    expect(state.lockSolution.signature).toBe(42);
+    expect(state.tutorialProgress!.lastFailureReason).toBe("weak-signature");
+    expect(state.tutorialProgress!.latestToast?.kind).toBe("retry");
+    expect(state.tutorialProgress!.latestToast?.lines.some((line) => line.includes("Refresh the contact with a ping"))).toBe(true);
+  });
+
+  it("fires recall reminders once recall mode is enabled outside tutorial missions", () => {
+    const state = createInitialState(42);
+    state.tutorialProgress = createSupervisedProgress();
+    state.sessionFlags["tutorial:recallEnabled"] = true;
+    state.contacts.push({
+      ...structuredClone(state.contacts[0]),
+      id: "recall-destroyer",
+      type: "destroyer",
+      label: "Recall Destroyer",
+      alive: true,
+    });
+
+    const result = checkRecallTriggers(state);
+    expect(result.flags).toContain("recall:destroyer-contact");
+    expect(result.entries.some((e) => e.text.includes("Remember:"))).toBe(true);
   });
 });
 

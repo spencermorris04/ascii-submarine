@@ -37,6 +37,33 @@ function clamp(v: number, min: number, max: number) {
   return Math.max(min, Math.min(max, v));
 }
 
+function getTutorialSpawnConfig(state: GameState) {
+  const skillRating = state.tutorialProgress?.performance.skillRating;
+  if (skillRating === undefined) return null;
+
+  const inTutorialZone =
+    !!state.sessionFlags["zone:training-ops"] ||
+    !!state.sessionFlags["zone:tutorial-guided"] ||
+    !!state.sessionFlags["zone:tutorial-supervised"];
+
+  if (!inTutorialZone) return null;
+
+  if (skillRating <= 0.42) {
+    return { speedMultiplier: 0.88, hpDelta: -1, distanceDelta: 8, extraSpawns: 0 };
+  }
+
+  if (skillRating >= 0.72) {
+    return {
+      speedMultiplier: state.sessionFlags["zone:tutorial-supervised"] ? 1.14 : 1.08,
+      hpDelta: 1,
+      distanceDelta: -6,
+      extraSpawns: state.sessionFlags["zone:tutorial-supervised"] ? 1 : 0,
+    };
+  }
+
+  return { speedMultiplier: 1, hpDelta: 0, distanceDelta: 0, extraSpawns: 0 };
+}
+
 /**
  * Apply a single scenario effect to game state.
  */
@@ -59,32 +86,41 @@ export function applyScenarioEffect(
 
     case "SPAWN_CONTACT": {
       const spec = effect.spec;
-      const id = `scenario-${state.tick}-${Math.floor(rng() * 1e6)}`;
+      const tutorialSpawn = getTutorialSpawnConfig(state);
       const anchor = effect.nearPlayer
         ? { x: state.player.x, y: state.player.y }
         : { x: 0, y: 0 };
-      const rMin = effect.distance?.min ?? (effect.nearPlayer ? 30 : spec.spawnMin);
-      const rMax = effect.distance?.max ?? (effect.nearPlayer ? 60 : spec.spawnMax);
-      const contact = ctx.placeContact(
-        rng,
-        state.contacts,
-        id,
-        spec.type,
-        spec.label,
-        spec.depth,
-        spec.behavior,
-        spec.speed,
-        spec.hp,
-        rMin,
-        rMax,
-        anchor,
-      );
-      if (effect.aiState) {
-        contact.aiState = effect.aiState;
+      const baseMin = effect.distance?.min ?? (effect.nearPlayer ? 30 : spec.spawnMin);
+      const baseMax = effect.distance?.max ?? (effect.nearPlayer ? 60 : spec.spawnMax);
+      const rMin = Math.max(8, baseMin + (tutorialSpawn?.distanceDelta ?? 0));
+      const rMax = Math.max(rMin + 4, baseMax + (tutorialSpawn?.distanceDelta ?? 0));
+      const speed = Number((spec.speed * (tutorialSpawn?.speedMultiplier ?? 1)).toFixed(2));
+      const hp = Math.max(1, spec.hp + (tutorialSpawn?.hpDelta ?? 0));
+      const spawnTotal = 1 + (tutorialSpawn?.extraSpawns ?? 0);
+
+      for (let i = 0; i < spawnTotal; i += 1) {
+        const id = `scenario-${state.tick}-${Math.floor(rng() * 1e6)}-${i}`;
+        const contact = ctx.placeContact(
+          rng,
+          state.contacts,
+          id,
+          spec.type,
+          i === 0 ? spec.label : `${spec.label} Wing ${i}`,
+          spec.depth,
+          spec.behavior,
+          i === 0 ? speed : Number((speed * 1.04).toFixed(2)),
+          i === 0 ? hp : hp,
+          rMin,
+          rMax,
+          anchor,
+        );
+        if (effect.aiState) {
+          contact.aiState = effect.aiState;
+        }
+        // Auto-reveal scenario-spawned contacts so they appear on radar immediately
+        contact.revealedTicks = 15;
+        state.contacts.push(contact);
       }
-      // Auto-reveal scenario-spawned contacts so they appear on radar immediately
-      contact.revealedTicks = 15;
-      state.contacts.push(contact);
       break;
     }
 

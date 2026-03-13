@@ -6,6 +6,7 @@ import { buyUpgrade, DEFAULT_LOADOUT } from "./loadout";
 import { getAvailableNextZones, getZoneTemplate, ZONE_GRAPH } from "./zones";
 import { createInitialState } from "../engine";
 import { defaultUnlockRecord } from "../storage";
+import { createSupervisedProgress } from "../tutorial-steps";
 import type { GameState, Loadout } from "../types";
 
 // ─── Zone graph tests ─────────────────────────────────────────────────────────
@@ -39,6 +40,11 @@ describe("zone graph", () => {
     for (const id of next) {
       expect(ZONE_GRAPH.edges[ZONE_GRAPH.start]).toContain(id);
     }
+  });
+
+  it("routes through both tutorial missions before patrol", () => {
+    expect(getAvailableNextZones(ZONE_GRAPH, "training-ops")).toEqual(["tutorial-supervised"]);
+    expect(getAvailableNextZones(ZONE_GRAPH, "tutorial-supervised")).toEqual(["patrol"]);
   });
 
   it("final zone has no successors", () => {
@@ -154,6 +160,17 @@ describe("debrief calculation", () => {
     const debriefLoud = calculateDebrief(loud, zone);
     expect(debriefStealth.salvageEarned).toBeGreaterThan(debriefLoud.salvageEarned);
   });
+
+  it("omits tutorial checklist during live patrol recall reminders", () => {
+    const zone = getZoneTemplate("patrol");
+    const state = createInitialState(42, defaultUnlockRecord, zone);
+    state.tutorialProgress = createSupervisedProgress();
+    state.sessionFlags["tutorial:recallEnabled"] = true;
+
+    const debrief = calculateDebrief(state, zone);
+
+    expect(debrief.skillsChecklist).toBeUndefined();
+  });
 });
 
 // ─── Campaign reducer ─────────────────────────────────────────────────────────
@@ -182,6 +199,47 @@ describe("campaign reducer", () => {
     expect(state.screen).toBe("mission");
     expect(state.mission).not.toBeNull();
     expect(state.mission!.contacts.length).toBeGreaterThan(0);
+    expect(state.mission!.tutorialProgress?.mode).toBe("guided");
+  });
+
+  it("START_ZONE uses supervised tutorial mode for the second training mission", () => {
+    let state = createInitialCampaignState();
+    state = campaignReducer(state, { type: "START_RUN", seed: 42 });
+    state = {
+      ...state,
+      run: {
+        ...state.run!,
+        currentZoneId: "tutorial-supervised",
+      },
+    };
+
+    state = campaignReducer(state, { type: "START_ZONE" });
+
+    expect(state.mission!.tutorialProgress?.mode).toBe("supervised");
+    expect(state.mission!.sessionFlags.tutorialMode).toBe(true);
+  });
+
+  it("START_ZONE enables patrol recall prompts after both tutorial missions", () => {
+    let state = createInitialCampaignState();
+    state = campaignReducer(state, { type: "START_RUN", seed: 42 });
+    state = {
+      ...state,
+      run: {
+        ...state.run!,
+        currentZoneId: "patrol",
+        sessionFlags: {
+          ...state.run!.sessionFlags,
+          tutorialGuidedComplete: true,
+          tutorialSupervisedComplete: true,
+        },
+      },
+    };
+
+    state = campaignReducer(state, { type: "START_ZONE" });
+
+    expect(state.mission!.sessionFlags["tutorial:recallEnabled"]).toBe(true);
+    expect(state.mission!.sessionFlags.tutorialMode).not.toBe(true);
+    expect(state.mission!.tutorialProgress?.mode).toBe("supervised");
   });
 
   it("CHOOSE_ZONE updates currentZoneId", () => {

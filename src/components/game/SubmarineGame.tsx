@@ -40,9 +40,15 @@ import {
   getDriftedGaugeValue,
   type GaugeLabel,
 } from "@/lib/game/eldritch";
-import type { CampaignAction, CampaignState, DepthBand, GameAction, GameState, TerminalEntry, TutorialProgress } from "@/lib/game/types";
+import type { CampaignAction, CampaignState, DepthBand, GameAction, GameState, TerminalEntry } from "@/lib/game/types";
 import { TutorialOverlay } from "./TutorialOverlay";
-import { getCurrentStep, getGhostText, GUIDED_STEPS, SECTION_LABELS } from "@/lib/game/tutorial-steps";
+import {
+  getCurrentStep,
+  getCurrentTacticalWhy,
+  getGhostText,
+  getLiveCommandFeedback,
+  GUIDED_STEPS,
+} from "@/lib/game/tutorial-steps";
 import {
   alertAttr,
   batteryAttr,
@@ -827,6 +833,7 @@ function OpsPanel({
     detail: string[];
     highlightKeys?: string[];
     highlightGauge?: string;
+    tacticalWhy?: string[];
     totalSteps: number;
     isStepComplete: boolean;
     ghostText?: string;
@@ -846,6 +853,20 @@ function OpsPanel({
   const deferredInput = useDeferredValue(input);
   const terminalExperience = buildTerminalExperience(state, { zoneName });
   const suggestions = getTerminalSuggestions(deferredInput, terminalExperience.promptGroups, 6);
+  const tutorialCommandFeedback = tutorial && state.tutorialProgress?.mode === "guided"
+    ? getLiveCommandFeedback(state, input)
+    : null;
+  const activeTutorialFeedback = input.trim().length > 0
+    ? tutorialCommandFeedback && !tutorialCommandFeedback.valid
+      ? tutorialCommandFeedback
+      : null
+    : state.tutorialProgress?.commandFeedback ?? null;
+  const tutorialGhostPreview = input.trim().length > 0 &&
+      tutorialCommandFeedback &&
+      !tutorialCommandFeedback.valid &&
+      tutorialCommandFeedback.ghostText
+    ? `${input}${tutorialCommandFeedback.ghostText}`
+    : null;
 
   const breatheClass =
     corruption >= 70 ? styles.eldritchBreatheFast :
@@ -1019,6 +1040,7 @@ function OpsPanel({
           currentDetail={tutorial.detail}
           highlightKeys={tutorial.highlightKeys}
           highlightGauge={tutorial.highlightGauge}
+          tacticalWhy={tutorial.tacticalWhy}
           totalSteps={tutorial.totalSteps}
           isStepComplete={tutorial.isStepComplete}
           blockedAction={tutorial.blockedAction}
@@ -1186,6 +1208,20 @@ function OpsPanel({
                 })()}
               </div>
             </div>
+            {tutorial && state.tutorialProgress?.mode === "guided" && (activeTutorialFeedback?.hint || tutorialGhostPreview || tutorial.ghostText) && (
+              <div className={styles.tutorialCommandRail}>
+                {activeTutorialFeedback?.hint && (
+                  <div className={styles.tutorialCommandHint}>
+                    {activeTutorialFeedback.hint}
+                  </div>
+                )}
+                {(tutorialGhostPreview || (input.trim().length === 0 ? tutorial.ghostText : null)) && (
+                  <div className={styles.tutorialCommandGhost}>
+                    {tutorialGhostPreview ?? tutorial.ghostText}
+                  </div>
+                )}
+              </div>
+            )}
             <SuggestionBar suggestions={suggestions} onCommand={runTerminalCommand} />
           </div>
         </div>
@@ -1660,6 +1696,8 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
   const handleTerminalSubmit = (value: string) => {
     if (!value.trim()) return;
     void ensureContext();
+    const tutorialFeedback = getLiveCommandFeedback(state, value);
+    const shouldPreserveInput = !!tutorialFeedback && !tutorialFeedback.valid;
 
     // Command refusal at high corruption
     if (!softenCorruption && shouldRefuseCommand(corruption, Math.random)) {
@@ -1682,7 +1720,9 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
     }
 
     dispatchGameAction({ type: "TERMINAL_INPUT", input: value });
-    setInput("");
+    if (!shouldPreserveInput) {
+      setInput("");
+    }
   };
 
   const targetDetails = (() => {
@@ -1693,6 +1733,10 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
     const hunt = state.hunt.stage !== "cold" ? ` | HUNT ${state.hunt.stage.toUpperCase()}` : "";
     return `${t.type.toUpperCase()} ${t.label} | RNG ${snap.distance.toFixed(1)} | REL ${Math.round(snap.relativeBearing)}${weakest}${hunt}`;
   })();
+
+  const tutorialWhy = state.tutorialProgress?.mode === "guided" ? getCurrentTacticalWhy(state) : [];
+  const activeTutorialStep = state.tutorialProgress?.mode === "guided" ? getCurrentStep(state) : null;
+  const showTutorialWhy = showHelp && tutorialWhy.length > 0 && !!activeTutorialStep;
 
   return (
     <main
@@ -1809,6 +1853,7 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
                 detail: step?.detail ?? [],
                 highlightKeys: step?.highlightKeys,
                 highlightGauge: step?.highlightGauge,
+                tacticalWhy: getCurrentTacticalWhy(state),
                 totalSteps: GUIDED_STEPS.length,
                 isStepComplete: state.tutorialProgress!.stepCompletedTick !== null,
                 ghostText: ghost ?? undefined,
@@ -1856,9 +1901,25 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
         <div className={styles.helpOverlay} onClick={() => setShowHelp(false)}>
           <div className={styles.helpPanel} onClick={(e) => e.stopPropagation()}>
             <div className={styles.helpHeader}>
-              <span>Controls Reference</span>
+              <span>{showTutorialWhy ? "Why It Matters" : "Controls Reference"}</span>
               <button type="button" className={styles.helpClose} onClick={() => setShowHelp(false)}>ESC</button>
             </div>
+            {showTutorialWhy ? (
+              <div className={styles.tutorialWhyPanel}>
+                <div className={styles.tutorialWhyLead}>
+                  {activeTutorialStep?.instruction}
+                </div>
+                <div className={styles.tutorialWhyList}>
+                  {tutorialWhy.map((line, i) => (
+                    <p key={i}>{line}</p>
+                  ))}
+                </div>
+                <div className={styles.helpFooter}>
+                  Guided training is active, so ? is showing step context instead of the full control grid.
+                </div>
+              </div>
+            ) : (
+              <>
             <div className={styles.helpColumns}>
               <div className={styles.helpSection}>
                 <div className={styles.helpSectionTitle}>Navigation</div>
@@ -1891,6 +1952,8 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
             <div className={styles.helpFooter}>
               Type commands in the terminal: <strong>ping</strong>, <strong>lock</strong>, <strong>fire</strong>, <strong>quiet</strong>, <strong>status</strong>, <strong>crew</strong>, <strong>help</strong>, <strong>topics</strong>
             </div>
+              </>
+            )}
           </div>
         </div>
       )}
