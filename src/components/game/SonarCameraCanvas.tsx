@@ -38,6 +38,9 @@ export function SonarCameraCanvas({ state, width, height, corruption, preset = "
   const snapTimeRef = useRef(0);
   const snapRGBARef = useRef<Uint8ClampedArray | null>(null);
   const flashRef = useRef(0);
+  const frameCountRef = useRef(0);
+  const prevDepthRef = useRef(state.player.depth);
+  const depthStaticRef = useRef(0);
 
   // Keep refs in sync with props (cheap, no effect re-run)
   stateRef.current = state;
@@ -79,6 +82,14 @@ export function SonarCameraCanvas({ state, width, height, corruption, preset = "
         snapRGBARef.current = result.rgba;
         snapTimeRef.current = now;
         flashRef.current = 1.0;
+        frameCountRef.current++;
+      }
+
+      // Detect depth transitions for heavy static
+      const currentDepth = stateRef.current.player.depth;
+      if (currentDepth !== prevDepthRef.current) {
+        prevDepthRef.current = currentDepth;
+        depthStaticRef.current = 3;
       }
 
       if (snapRGBARef.current) {
@@ -111,10 +122,24 @@ export function SonarCameraCanvas({ state, width, height, corruption, preset = "
           octx.fillRect(nx, ny, 1, 1);
         }
 
-        // Scale to display canvas
+        // Scale to display canvas with horizontal sync wobble
         ctx.fillStyle = imageStyle.background;
         ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(off, 0, 0, width, height);
+        const scaleY = height / INT_H;
+        const wobbleBase = (now * 0.001) % 1000;
+        for (let row = 0; row < INT_H; row++) {
+          const wobble = (hash(wobbleBase + row) - 0.5) * (1 + corruptionRef.current * 0.04);
+          const dy = Math.round(row * scaleY);
+          const dh = Math.ceil(scaleY);
+          ctx.drawImage(off, 0, row, INT_W, 1, wobble, dy, width, dh);
+        }
+
+        // Interlace simulation — alternating scanline dimming
+        const even = frameCountRef.current % 2 === 0;
+        ctx.fillStyle = "rgba(0, 0, 0, 0.15)";
+        for (let y = even ? 0 : 1; y < height; y += 2) {
+          ctx.fillRect(0, y, width, 1);
+        }
 
         // Exposure effect
         if (flashRef.current > 0) {
@@ -157,6 +182,9 @@ export function SonarCameraCanvas({ state, width, height, corruption, preset = "
         ctx.fillStyle = imageStyle.hudColor;
         ctx.fillText(styleConfig.tagline.toUpperCase(), 6, height - 14);
 
+        // Frame counter
+        ctx.fillText("F" + String(frameCountRef.current).padStart(4, "0"), 6, height - 24);
+
         // Snapshot countdown indicator
         const countDown = Math.max(0, 1 - (now - snapTimeRef.current) / styleConfig.snapshotMs);
         if (countDown < 0.15) {
@@ -165,6 +193,13 @@ export function SonarCameraCanvas({ state, width, height, corruption, preset = "
           ctx.font = "bold 11px monospace";
           ctx.fillText("IMAGING", cx2, 14);
         }
+
+        // Signal strength bar
+        const freshness = 1 - Math.min(1, age / styleConfig.snapshotMs);
+        const barHeight = height * 0.3;
+        const barAlpha = 0.2 + freshness * 0.6;
+        ctx.fillStyle = `rgba(80, 255, 120, ${barAlpha.toFixed(3)})`;
+        ctx.fillRect(2, height - barHeight - 4, 4, barHeight);
 
         // Scanlines
         ctx.fillStyle = `rgba(0, 0, 0, ${imageStyle.scanlineAlpha})`;
@@ -184,6 +219,20 @@ export function SonarCameraCanvas({ state, width, height, corruption, preset = "
               2, 2,
             );
           }
+        }
+
+        // Depth transition static
+        if (depthStaticRef.current > 0) {
+          const staticSeed = (now * 31) >>> 0;
+          ctx.fillStyle = "rgba(200, 200, 200, 0.25)";
+          for (let i = 0; i < 60; i++) {
+            const sx = Math.floor(hash(staticSeed + i) * width);
+            const sy = Math.floor(hash(staticSeed + i + 7000) * height);
+            const sw = 2 + Math.floor(hash(staticSeed + i + 14000) * 8);
+            const sh = 1 + Math.floor(hash(staticSeed + i + 21000) * 4);
+            ctx.fillRect(sx, sy, sw, sh);
+          }
+          depthStaticRef.current--;
         }
 
         // Corruption post-processing

@@ -25,8 +25,9 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
       "Use [ and ] to change depth. Staying deep gives better sonar, but costs more battery. Watch your hull, battery, and noise gauges.",
       "ORPHEUS will guide you. Good hunting.",
     ],
-    // Enemies spawned by scenario beats for controlled tutorial progression
-    enemies: [],
+    enemies: [
+      { type: "submarine", label: "Training Target", depth: "deep", behavior: "patrol", speed: 0.7, hp: 1, spawnMin: 35, spawnMax: 55 },
+    ],
     obstacles: [
       { label: "Rock Outcrop", depth: "deep", spawnMin: 20, spawnMax: 60 },
     ],

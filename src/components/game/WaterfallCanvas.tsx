@@ -66,6 +66,7 @@ export function WaterfallCanvas({ state, width, height }: WaterfallCanvasProps) 
     function render() {
       if (!ctx || !bufferRef.current || !imageDataRef.current) return;
 
+      const now = performance.now();
       const buffer = bufferRef.current;
       const imgData = imageDataRef.current;
       const data = imgData.data;
@@ -119,34 +120,82 @@ export function WaterfallCanvas({ state, width, height }: WaterfallCanvasProps) 
 
       ctx.putImageData(imgData, 0, 0);
 
+      // ── Live processing noise band at top edge ────────────────────────
+      const noiseSeed = (now * 0.07) >>> 0;
+      ctx.fillStyle = "rgba(0, 255, 60, 0.12)";
+      for (let x = 0; x < w; x += 2) {
+        const noiseVal = ((noiseSeed * (x + 1) * 2654435769) >>> 0) / 4294967296;
+        if (noiseVal > 0.5) {
+          ctx.fillRect(x, 0, 2, 3);
+        }
+      }
+
+      // ── Contact highlight streaks on high-intensity bearings ──────────
+      const newestRow = getRow(buffer, 0);
+      for (let deg = 0; deg < 360; deg++) {
+        if (newestRow[deg] > 0.7) {
+          const relDeg2 = ((deg - heading + 540) % 360) - 180;
+          const flashX = (relDeg2 / 360 + 0.5) * w;
+          if (flashX >= 0 && flashX <= w) {
+            ctx.fillStyle = `rgba(140, 255, 200, ${(newestRow[deg] * 0.15).toFixed(3)})`;
+            ctx.fillRect(flashX - 2, 0, 5, 4);
+          }
+        }
+      }
+
+      // ── Ping flash ────────────────────────────────────────────────────
+      if (state.pingFlash > 0) {
+        const pingAlpha = (state.pingFlash / 8) * 0.3;
+        ctx.fillStyle = `rgba(140, 255, 200, ${pingAlpha.toFixed(3)})`;
+        ctx.fillRect(0, 0, w, 3);
+      }
+
       // ── Overlay: bearing ticks + heading indicator ────────────────────────
       ctx.font = "10px monospace";
       ctx.textAlign = "center";
 
-      // Bearing tick marks every 30°
+      // Bearing tick marks every 30° (pulsing alpha)
       for (let deg = 0; deg < 360; deg += 30) {
         const relDeg = ((deg - heading + 540) % 360) - 180;
         const screenX = (relDeg / 360 + 0.5) * w;
         if (screenX < 0 || screenX > w) continue;
 
-        ctx.fillStyle = "rgba(0, 255, 60, 0.35)";
+        // Each bearing gets a unique pulse period (4-8 seconds)
+        const pulsePeriod = 4000 + (deg / 360) * 4000;
+        const pulse = Math.sin((now / pulsePeriod) * Math.PI * 2) * 0.5 + 0.5;
+        const lineAlpha = 0.2 + pulse * 0.3;
+        const labelAlpha = 0.5 + pulse * 0.4;
+
+        ctx.fillStyle = `rgba(0, 255, 60, ${lineAlpha.toFixed(3)})`;
         ctx.fillRect(screenX, 0, 1, h);
-        ctx.fillStyle = "rgba(0, 255, 60, 0.7)";
+        ctx.fillStyle = `rgba(0, 255, 60, ${labelAlpha.toFixed(3)})`;
         ctx.fillText(`${deg}°`, screenX, 12);
       }
 
-      // Center heading indicator
+      // Center heading indicator (breathing line width)
+      const breathe = Math.sin((now / 3000) * Math.PI * 2) * 0.5 + 0.5;
+      const headingLineW = 1.5 + breathe * 1.0;
       ctx.fillStyle = "rgba(0, 255, 100, 0.6)";
-      ctx.fillRect(w / 2, 0, 2, h);
+      ctx.fillRect(w / 2, 0, headingLineW, h);
       ctx.fillStyle = "rgba(0, 255, 100, 0.9)";
       ctx.fillText(`HDG ${Math.round(heading)}°`, w / 2, h - 4);
+
+      // ── Depth-band color tint ─────────────────────────────────────────
+      const depth = state.player.depth;
+      if (depth === "deep") {
+        ctx.fillStyle = "rgba(40, 80, 200, 0.06)";
+        ctx.fillRect(0, 0, w, h);
+      } else if (depth === "abyss") {
+        ctx.fillStyle = "rgba(120, 30, 60, 0.08)";
+        ctx.fillRect(0, 0, w, h);
+      }
 
       rafIdRef.current = requestAnimationFrame(render);
     }
 
     rafIdRef.current = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafIdRef.current);
-  }, [width, height, state.player.heading]);
+  }, [width, height, state.player.heading, state.player.depth, state.pingFlash]);
 
   return (
     <canvas

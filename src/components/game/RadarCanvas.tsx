@@ -328,6 +328,7 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
     w: number;
     h: number;
   }>({ canvas: null, px: NaN, py: NaN, heading: NaN, depth: "", w: 0, h: 0 });
+  const persistRef = useRef<OffscreenCanvas | null>(null);
 
   // Track tick transitions for smooth sweep interpolation
   useEffect(() => {
@@ -346,6 +347,13 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
 
     // Kill anti-aliasing for that hard pixelated look
     ctx.imageSmoothingEnabled = false;
+
+    // Create/resize phosphor persistence buffer
+    if (!persistRef.current || persistRef.current.width !== width || persistRef.current.height !== height) {
+      persistRef.current = new OffscreenCanvas(width, height);
+      const pctx = persistRef.current.getContext("2d");
+      if (pctx) { pctx.fillStyle = "#000"; pctx.fillRect(0, 0, width, height); }
+    }
 
     function render() {
       if (!ctx) return;
@@ -459,6 +467,25 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
         drawDashedRing(ctx, cxPx, cyPx, pingR, 24, 0.7);
         ctx.globalAlpha = 1;
         ctx.shadowBlur = 0;
+
+        // Brighten contacts that the ping ring edge passes over
+        const pingHeadingRad = (state.player.heading * Math.PI) / 180;
+        for (const contact of state.contacts) {
+          if (!contact.alive) continue;
+          const cs = getContactSnapshot(state, contact);
+          if (!cs.visible && contact.revealedTicks <= 0) continue;
+          const contactScreenR = Math.min(cs.distance, PING_RANGE * 0.98) * worldScale;
+          if (Math.abs(contactScreenR - pingR) < 5) {
+            const cRelBrgRad = ((cs.relativeBearing - 90) * Math.PI) / 180;
+            const csx = snap(cxPx + Math.cos(cRelBrgRad) * contactScreenR);
+            const csy = snap(cyPx + Math.sin(cRelBrgRad) * contactScreenR);
+            ctx.fillStyle = `rgba(140, 255, 200, ${(0.6 * pingAlpha).toFixed(2)})`;
+            ctx.shadowColor = "rgba(140, 255, 200, 0.8)";
+            ctx.shadowBlur = 8;
+            ctx.fillRect(csx - 2, csy - 2, 5, 5);
+            ctx.shadowBlur = 0;
+          }
+        }
       }
 
       // ── Layer 5: Low-battery noise ────────────────────────────────────────
@@ -495,8 +522,45 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
       // ── Layer 5c: Environmental features ──────────────────────────────────
       renderEnvironmentalFeatures(ctx, state, cxPx, cyPx, displayR, worldScale);
 
+      // ── Layer 5d: Phosphor persistence buffer ──────────────────────────────
+      if (persistRef.current) {
+        const pctx = persistRef.current.getContext("2d");
+        if (pctx) {
+          // Dim the persistence buffer — slower decay at high corruption
+          const decayAlpha = corruption > 40 ? 0.01 : 0.03;
+          pctx.fillStyle = `rgba(0, 0, 0, ${decayAlpha})`;
+          pctx.fillRect(0, 0, width, height);
+        }
+        // Draw persistence buffer onto main canvas
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.drawImage(persistRef.current, 0, 0);
+        ctx.globalAlpha = 1;
+        ctx.restore();
+      }
+
       // ── Layer 6: Contacts ─────────────────────────────────────────────────
       renderContacts(ctx, state, cxPx, cyPx, displayR, worldScale);
+
+      // ── Layer 6a: Deposit phosphor dots into persistence buffer ──────────
+      if (persistRef.current) {
+        const pctx = persistRef.current.getContext("2d");
+        if (pctx) {
+          const pHeadingRad = (state.player.heading * Math.PI) / 180;
+          for (const contact of state.contacts) {
+            if (!contact.alive) continue;
+            const snap2 = getContactSnapshot(state, contact);
+            if (!snap2.visible && contact.revealedTicks <= 0) continue;
+            const plotDist = Math.min(snap2.distance, PING_RANGE * 0.98);
+            const relBrgRad = ((snap2.relativeBearing - 90) * Math.PI) / 180;
+            const screenR = plotDist * worldScale;
+            const psx = snap(cxPx + Math.cos(relBrgRad) * screenR);
+            const psy = snap(cyPx + Math.sin(relBrgRad) * screenR);
+            pctx.fillStyle = "rgba(92, 255, 192, 0.8)";
+            pctx.fillRect(psx - 1, psy - 1, 3, 3);
+          }
+        }
+      }
 
       // ── Layer 6b: Torpedo trails ──────────────────────────────────────────
       renderTorpedoTrails(ctx, state, cxPx, cyPx, worldScale, tickFrac);
@@ -717,6 +781,22 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
       }
 
       ctx.drawImage(terrainCacheRef.current.canvas!, 0, 0);
+
+      // Terrain shimmer — scattered noise dots within radar disc
+      const shimmerNow = performance.now() * 0.001;
+      const shimmerCount = st.player.battery < 30 ? 80 : 40;
+      ctx.fillStyle = `rgba(0, 255, 60, 0.06)`;
+      for (let i = 0; i < shimmerCount; i++) {
+        // Fast hash for pseudo-random positions that shift smoothly over time
+        const ti = Math.floor(shimmerNow * 2 + i * 0.3);
+        const hx = ((ti * (i * 2 + 1) * 2654435769) >>> 0) / 4294967296;
+        const hy = ((ti * (i * 2 + 3) * 2246822519) >>> 0) / 4294967296;
+        const px = snap(hx * w);
+        const py = snap(hy * h);
+        if (Math.hypot(px - cxPx, py - cyPx) < displayR * 0.95) {
+          ctx.fillRect(px, py, SNAP, SNAP);
+        }
+      }
     }
 
     // ── Contact rendering ───────────────────────────────────────────────────
@@ -908,6 +988,17 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
         const sy = snap(cyPx + Math.sin(relBrgRad) * screenR);
 
         const contactHeadingRad = ((contact.heading - st.player.heading) * Math.PI) / 180;
+
+        // Motion trail dots (3 dots behind the contact along its heading)
+        const trailCount = 3;
+        for (let t = 1; t <= trailCount; t++) {
+          const trailDist = t * 6; // pixels between trail dots
+          const trailAlpha = 0.15 * (1 - t / (trailCount + 1));
+          const tx = snap(sx + Math.sin(contactHeadingRad) * trailDist);
+          const ty = snap(sy + Math.cos(contactHeadingRad) * trailDist);
+          ctx.fillStyle = `rgba(92, 255, 192, ${trailAlpha.toFixed(3)})`;
+          ctx.fillRect(tx, ty, SNAP, SNAP);
+        }
 
         // Fading echo — angular ring of dots
         if (fadedEcho && !snapshot.visible) {

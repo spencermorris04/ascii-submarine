@@ -35,6 +35,9 @@ import {
   shouldStickGauge,
   shouldShowGaugeStatic,
   generateStaticText,
+  generateSonarWhisper,
+  getContextHiddenMessage,
+  getDriftedGaugeValue,
   type GaugeLabel,
 } from "@/lib/game/eldritch";
 import type { CampaignAction, CampaignState, DepthBand, GameAction, GameState, TerminalEntry, TutorialProgress } from "@/lib/game/types";
@@ -65,6 +68,7 @@ import {
 } from "@/lib/game/terminal-system";
 import { CrewPanel } from "./CrewPanel";
 import { SettingsPanel } from "./SettingsPanel";
+import termFx from "./TerminalEffects.module.css";
 
 const TICK_MS = 280;
 const MIN_WIDTH = 900;
@@ -151,25 +155,78 @@ function CombatAlertBanner({ state }: { state: GameState }) {
 }
 
 // ─── Hull damage edge vignette ──────────────────────────────────────────────────
-// Persistent red edges that intensify as hull drops — always visible when damaged.
+// Persistent red edges with SVG crack patterns that grow as hull drops.
+
+function generateCrackPaths(hull: number): string[] {
+  if (hull >= 30) return [];
+  const cracks: string[] = [];
+  const count = hull < 15 ? 6 : 3;
+  for (let i = 0; i < count; i++) {
+    // Zigzag from edge toward center
+    const side = i % 4; // 0=top, 1=right, 2=bottom, 3=left
+    const offset = 15 + (i * 23) % 70; // percent along edge
+    let x: number, y: number;
+    if (side === 0) { x = offset; y = 0; }
+    else if (side === 1) { x = 100; y = offset; }
+    else if (side === 2) { x = offset; y = 100; }
+    else { x = 0; y = offset; }
+    const depth = hull < 15 ? 25 + (i * 7) % 20 : 12 + (i * 5) % 10;
+    const dx = side === 1 ? -1 : side === 3 ? 1 : (i % 2 ? 0.5 : -0.5);
+    const dy = side === 0 ? 1 : side === 2 ? -1 : (i % 2 ? 0.6 : -0.4);
+    let path = `M${x} ${y}`;
+    for (let s = 1; s <= 4; s++) {
+      const jx = (s % 2 === 0 ? 2 : -2) * (1 + i % 3);
+      x += dx * depth / 4 + jx;
+      y += dy * depth / 4 + (s % 2 ? 1 : -1);
+      path += ` L${x.toFixed(1)} ${y.toFixed(1)}`;
+    }
+    cracks.push(path);
+  }
+  return cracks;
+}
 
 function HullDamageVignette({ hull }: { hull: number }) {
   if (hull >= 50) return null;
 
-  // 0 at 50 hull, 1 at 0 hull
+  // Continuous severity 0→1 as hull drops 50→0
   const severity = 1 - hull / 50;
   const opacity = 0.15 + severity * 0.55;
-
-  const vignetteClass =
-    hull < 15 ? styles.hullVignetteTerminal :
-    hull < 30 ? styles.hullVignetteCritical :
-    styles.hullVignetteDamaged;
+  const cracks = generateCrackPaths(hull);
 
   return (
-    <div
-      className={`${styles.hullVignette} ${vignetteClass}`}
-      style={{ opacity }}
-    />
+    <>
+      <div
+        className={styles.hullVignette}
+        style={{
+          opacity,
+          "--hull-sev": severity,
+          boxShadow: `inset 0 0 ${40 + severity * 80}px rgba(255, ${40 + (1 - severity) * 40}, ${20 + (1 - severity) * 30}, ${severity * 0.5})`,
+        } as React.CSSProperties}
+      />
+      {cracks.length > 0 && (
+        <svg
+          style={{
+            position: "fixed", inset: 0, width: "100%", height: "100%",
+            pointerEvents: "none", zIndex: 99,
+          }}
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+        >
+          {cracks.map((d, i) => (
+            <path
+              key={i}
+              d={d}
+              fill="none"
+              stroke={`rgba(255, ${80 + i * 15}, ${40 + i * 10}, ${0.3 + severity * 0.4})`}
+              strokeWidth={hull < 15 ? 0.4 : 0.2}
+              strokeDasharray="100"
+              strokeDashoffset={100 - severity * 100}
+              style={{ transition: "stroke-dashoffset 1s ease-out" }}
+            />
+          ))}
+        </svg>
+      )}
+    </>
   );
 }
 
@@ -405,6 +462,8 @@ function SensorPanel({
   const speedIdx = state.player.speed === "silent" ? 0 : state.player.speed === "standard" ? 1 : 2;
   const hdg = Math.round(state.player.heading);
   const compassNeedle = `rotate(${hdg}deg)`;
+  // Low battery dims gauge backlighting
+  const gaugeDim = state.player.battery < 20 ? 0.6 : 1;
 
   return (
     <div className={styles.sensorPanel}>
@@ -414,14 +473,18 @@ function SensorPanel({
           {lockLabel ? `${lockLabel}  |  ` : ""}{summarizeTarget(state)}
         </span>
       </div>
-      <div className={styles.gaugeCluster}>
+      <div className={styles.gaugeCluster} style={{ opacity: gaugeDim, transition: "opacity 400ms ease" }}>
         {/* Speed gauge */}
         <div className={styles.gauge}>
           <div className={styles.gaugeLabel}>SPEED</div>
           <div className={styles.gaugeReadout}>{state.player.speed.toUpperCase()}</div>
           <div className={styles.speedBar}>
             {["SLN", "STD", "FLK"].map((s, i) => (
-              <span key={s} className={`${styles.speedNotch} ${i <= speedIdx ? styles.speedNotchActive : ""} ${i === 2 && speedIdx === 2 ? styles.speedNotchFlank : ""}`}>{s}</span>
+              <span
+                key={s}
+                className={`${styles.speedNotch} ${i <= speedIdx ? styles.speedNotchActive : ""} ${i === 2 && speedIdx === 2 ? styles.speedNotchFlank : ""}`}
+                style={i <= speedIdx ? { filter: "brightness(1.3)", transition: "filter 300ms ease-out, background 300ms ease-out" } : { transition: "filter 300ms ease-out, background 300ms ease-out" }}
+              >{s}</span>
             ))}
           </div>
         </div>
@@ -451,7 +514,7 @@ function SensorPanel({
                   <span key={d} className={styles.compassMark}>{d}</span>
                 ))}
               </div>
-              <div className={styles.compassNeedle} style={{ transform: compassNeedle }} />
+              <div className={styles.compassNeedle} style={{ transform: compassNeedle, transition: "transform 250ms ease-out" }} />
             </div>
             <div className={styles.headingDigital}>
               <span className={styles.headingDeg}>{String(hdg).padStart(3, "0")}°</span>
@@ -615,17 +678,26 @@ function TranscriptLine({
   text,
   toneClassName,
   tick,
+  animate,
 }: {
   speaker: string;
   text: string;
   toneClassName: string;
   tick: number;
+  animate?: boolean;
 }) {
+  // Determine tone border class from toneClassName
+  const borderClass =
+    toneClassName.includes("Warning") || toneClassName.includes("warning") ? termFx.borderWarning :
+    toneClassName.includes("Alert") || toneClassName.includes("alert") ? termFx.borderAlert :
+    toneClassName.includes("Mystery") || toneClassName.includes("mystery") ? termFx.borderWhisper :
+    "";
+
   return (
-    <div className={`${styles.terminalLine} ${toneClassName}`}>
+    <div className={`${styles.terminalLine} ${toneClassName} ${borderClass} ${animate !== false ? termFx.entryAnimate : ""}`}>
       <div className={styles.terminalMeta}>
         <span className={styles.terminalSpeaker}>{speaker}</span>
-        <span className={styles.terminalTick}>T+{String(tick).padStart(4, "0")}</span>
+        <span className={`${styles.terminalTick} ${termFx.tickStamp}`}>T+{String(tick).padStart(4, "0")}</span>
       </div>
       <span>{text}</span>
     </div>
@@ -1296,9 +1368,11 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
       }
     }
 
-    // Hidden messages
+    // Hidden messages (context-aware)
     if (shouldShowHiddenMessage(corruption, Math.random)) {
-      const msg = getHiddenMessage(Math.random);
+      const contactCount = state.contacts.filter((c) => c.alive).length;
+      const crewCount = state.crewRoster?.members?.length ?? 0;
+      const msg = getContextHiddenMessage(state.player.depth, contactCount, crewCount, Math.random);
       const id = nextEldritchId();
       setHiddenMessages((prev) => [...prev, {
         id,
@@ -1308,6 +1382,17 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
         brightness: Math.random(),
       }]);
       setTimeout(() => setHiddenMessages((prev) => prev.filter((m) => m.id !== id)), 4000);
+    }
+
+    // Sonar whisper — faint messages from the deep
+    const whisper = generateSonarWhisper(corruption, Math.random);
+    if (whisper) {
+      setEldritchEntries((prev) => [...prev, {
+        id: nextEldritchId(),
+        text: whisper,
+        type: "self-aware",
+        tick: state.tick,
+      }]);
     }
 
     // Cursor possession
@@ -1655,6 +1740,19 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
               : "ASCII Submarine Hunter"}</h1>
           </div>
           <div className={styles.topMeta}>
+            <div
+              style={{
+                width: 6, height: 6, borderRadius: "50%",
+                background: state.player.hull < 20 ? "rgba(255, 60, 40, 0.9)"
+                  : combatAttr(state) !== "none" ? "rgba(255, 200, 80, 0.8)"
+                  : "rgba(80, 255, 120, 0.4)",
+                boxShadow: state.player.hull < 20 ? "0 0 6px rgba(255, 60, 40, 0.6)"
+                  : combatAttr(state) !== "none" ? "0 0 4px rgba(255, 200, 80, 0.5)"
+                  : "0 0 3px rgba(80, 255, 120, 0.3)",
+                transition: "background 300ms, box-shadow 300ms",
+                flexShrink: 0,
+              }}
+            />
             <ProximityAlarm proximity={envIntensity.proximity} nearestDist={envIntensity.nearestDist} nearestType={envIntensity.nearestType} />
             <span className={styles.phaseTag}>{state.phase}</span>
             <button

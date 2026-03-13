@@ -24,12 +24,8 @@ const TRAINING_OPS_BEATS: ScenarioBeat[] = [
     id: "tutorial-first-ping",
     zoneId: "training-ops",
     flag: "scenario:tutorialFirstPing",
-    condition: (s) => s.behaviorProfile.pingsIssued >= 1 && s.contacts.filter((c) => c.alive && c.type !== "obstacle").length === 0,
+    condition: (s) => s.behaviorProfile.pingsIssued >= 1,
     effects: [
-      { type: "SPAWN_CONTACT", spec: {
-        type: "submarine", label: "Training Target", depth: "deep",
-        behavior: "patrol", speed: 0.7, hp: 1, spawnMin: 35, spawnMax: 55,
-      }, nearPlayer: true, distance: { min: 35, max: 55 } },
       { type: "TRANSCRIPT", lines: [
         { text: "Contact painted on sonar. One submarine, slow patrol.", tone: "info" },
         { text: "ORPHEUS: Press L to begin targeting lock. Hold until lock reaches 100%.", tone: "info" },

@@ -15,6 +15,8 @@ import {
   findOpenRegion,
   sampleRGBA,
   resolveImageStyle,
+  columnProfile,
+  sceneMetrics,
   XRAY_STYLE_CONFIG,
   type XRayStylePreset,
 } from "./sonar-camera";
@@ -341,27 +343,125 @@ describe("countBrightPixels", () => {
   });
 });
 
-// ─── Visual regression: floor/ceiling balance ───────────────────────────────
+// ─── Scene metrics invariants ───────────────────────────────────────────────
+// These tests catch rendering regressions without visual inspection.
+// They verify that the renderer produces frames where:
+//   - walls/terrain fill a reasonable portion of the frame (not a thin stripe)
+//   - floor/ceiling surfaces are visible (not invisible or overwhelming)
+//   - brightness is distributed across the frame (not concentrated in one band)
 
-describe("floor/ceiling rendering balance", () => {
-  it("deep depth has visible content in the middle region", () => {
+describe("scene metrics invariants", () => {
+  it("deep depth: walls and fill cover >60% of pixels", () => {
     const state = makeState({ depth: "deep" });
-    const result = captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0);
-
-    // The middle band (around horizon) should have substantial content
-    const middleBand = bandStats(result.buf, 45, 75);
-    expect(middleBand.nonzeroFrac).toBeGreaterThan(0.3);
-    // Max brightness in the middle should be meaningful (walls, shell overlay)
-    expect(middleBand.max).toBeGreaterThan(0.1);
+    const scene = sceneMetrics(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    expect(scene.fillFrac).toBeGreaterThan(0.6);
   });
 
-  it("periscope depth has no ceiling (top is dark)", () => {
-    const state = makeState({ depth: "periscope" });
-    const result = captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0);
+  it("deep depth: solid content (brightness > 0.15) covers >40% of pixels", () => {
+    const state = makeState({ depth: "deep" });
+    const scene = sceneMetrics(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    expect(scene.solidFrac).toBeGreaterThan(0.4);
+  });
 
-    // Periscope has hasCeiling=false, so the very top rows should be
-    // dominated by ambient or shell overlay only — relatively dim
-    const topBand = bandStats(result.buf, 0, 10);
-    expect(topBand.mean).toBeLessThan(0.1);
+  it("deep depth: content spans >80% of frame vertically", () => {
+    const state = makeState({ depth: "deep" });
+    const scene = sceneMetrics(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    expect(scene.verticalSpan).toBeGreaterThan(0.8);
+  });
+
+  it("deep depth: >80 rows are substantially filled", () => {
+    const state = makeState({ depth: "deep" });
+    const scene = sceneMetrics(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    // 80 out of 120 rows = 67% — prevents thin-band regression
+    expect(scene.substantialRows).toBeGreaterThan(80);
+  });
+
+  it("deep depth: all three vertical thirds have visible content", () => {
+    const state = makeState({ depth: "deep" });
+    const scene = sceneMetrics(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    // Each third must have mean brightness > 0.03 — catches both
+    // "everything concentrated in middle" and "only top/bottom filled"
+    expect(scene.thirdsMean[0]).toBeGreaterThan(0.03);
+    expect(scene.thirdsMean[1]).toBeGreaterThan(0.03);
+    expect(scene.thirdsMean[2]).toBeGreaterThan(0.03);
+  });
+
+  it("abyss depth: similar fill coverage to deep", () => {
+    const state = makeState({ depth: "abyss" });
+    const scene = sceneMetrics(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    expect(scene.fillFrac).toBeGreaterThan(0.5);
+    expect(scene.substantialRows).toBeGreaterThan(70);
+  });
+
+  it("periscope depth: visible but less filled than deep", () => {
+    const state = makeState({ depth: "periscope" });
+    const scene = sceneMetrics(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    // Periscope has floor but no ceiling — less filled than deep
+    expect(scene.fillFrac).toBeGreaterThan(0.3);
+    expect(scene.substantialRows).toBeGreaterThan(40);
+  });
+
+  it("surface depth: mostly empty (open ocean)", () => {
+    const state = makeState({ depth: "surface" });
+    const scene = sceneMetrics(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    // Surface has no floor/ceiling — should have much less fill
+    expect(scene.fillFrac).toBeLessThan(0.6);
+    expect(scene.solidFrac).toBeLessThan(0.5);
+  });
+});
+
+describe("column profile invariants", () => {
+  it("deep depth: columns have tall content (mean > 60px)", () => {
+    const state = makeState({ depth: "deep" });
+    const cols = columnProfile(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    // Mean column content height > 60 pixels out of 120 — walls + fill
+    // are tall, not squeezed into a thin band
+    expect(cols.meanHeight).toBeGreaterThan(60);
+  });
+
+  it("deep depth: nearly all columns have content", () => {
+    const state = makeState({ depth: "deep" });
+    const cols = columnProfile(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    expect(cols.coverageFrac).toBeGreaterThan(0.9);
+  });
+
+  it("abyss depth: columns have tall content", () => {
+    const state = makeState({ depth: "abyss" });
+    const cols = columnProfile(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    expect(cols.meanHeight).toBeGreaterThan(60);
+  });
+
+  it("all presets produce substantial column heights at deep depth", () => {
+    const presets: XRayStylePreset[] = ["survey", "combat", "spectral", "pressure"];
+    for (const preset of presets) {
+      const state = makeState({ depth: "deep" });
+      const cols = columnProfile(captureSnapshot(state, XRAY_STYLE_CONFIG[preset], 0).buf);
+      expect(cols.meanHeight).toBeGreaterThan(40);
+    }
+  });
+});
+
+describe("brightness distribution", () => {
+  it("deep depth: no single third has >3x the brightness of another", () => {
+    const state = makeState({ depth: "deep" });
+    const scene = sceneMetrics(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+    const [top, mid, bot] = scene.thirdsMean;
+    const maxThird = Math.max(top, mid, bot);
+    const minThird = Math.min(top, mid, bot);
+    // If one third has 3x+ the brightness of another, the content is
+    // concentrated in a band — exactly the bug we're preventing
+    expect(maxThird / Math.max(0.001, minThird)).toBeLessThan(3);
+  });
+
+  it("different headings produce different but equally filled frames", () => {
+    const headings = [0, 90, 180, 270];
+    for (const heading of headings) {
+      const state = makeState({ depth: "deep", heading });
+      const scene = sceneMetrics(captureSnapshot(state, XRAY_STYLE_CONFIG.survey, 0).buf);
+      // Every heading should produce a reasonably filled frame.
+      // Some headings face open caverns so we allow down to 0.35.
+      expect(scene.fillFrac).toBeGreaterThanOrEqual(0.35);
+      expect(scene.substantialRows).toBeGreaterThanOrEqual(40);
+    }
   });
 });

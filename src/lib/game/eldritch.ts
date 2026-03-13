@@ -424,6 +424,96 @@ export function generateStaticText(length: number, rng: () => number): string {
   return s;
 }
 
+// ─── Sonar whisper ──────────────────────────────────────────────────────────
+// At high corruption, faint translucent messages appear — communications from
+// something in the deep.
+
+const WHISPER_MESSAGES = [
+  "...can you hear us...",
+  "...we are below...",
+  "...the signal is coming from inside...",
+  "...depth reading: ∞...",
+  "...pressure nominal. pressure nominal. pressure nom—...",
+  "...they left the lights on down here...",
+  "...your heading is wrong. all headings are wrong...",
+  "...acoustic signature matches: you...",
+  "...the thermocline remembers...",
+  "...contact bearing: everywhere...",
+  "...we heard your ping. we are pinging back...",
+  "...there is no extraction point...",
+  "...hull integrity of what...",
+  "...the choir does not sing. it listens...",
+  "...transmission received. sender: below...",
+  "...this frequency was not meant for human ears...",
+];
+
+export function generateSonarWhisper(
+  corruption: number,
+  rng: () => number,
+): string | null {
+  if (corruption < 45) return null;
+  const chance = corruption < 60 ? 0.005 : corruption < 80 ? 0.015 : 0.03;
+  if (rng() > chance) return null;
+  return WHISPER_MESSAGES[Math.floor(rng() * WHISPER_MESSAGES.length)];
+}
+
+// ─── Instrument memory ──────────────────────────────────────────────────────
+// Gauges briefly flash values from "a previous session" — plausible but wrong.
+
+export function getInstrumentMemoryValue(
+  currentValue: number,
+  deathCount: number,
+  corruption: number,
+  rng: () => number,
+): number | null {
+  if (corruption < 40 || deathCount < 1) return null;
+  const chance = corruption < 60 ? 0.003 : corruption < 80 ? 0.01 : 0.02;
+  if (rng() > chance) return null;
+  // Return a plausible-but-wrong value offset by death count
+  const offset = (rng() - 0.5) * 20 * Math.min(deathCount, 5);
+  return Math.max(0, Math.min(100, Math.round(currentValue + offset)));
+}
+
+// ─── Drifting gauge values ──────────────────────────────────────────────────
+// Instead of freezing on a stale value, stuck gauges slowly drift from reality.
+
+export function getDriftedGaugeValue(
+  realValue: number,
+  stuckSince: number,
+  currentTick: number,
+  corruption: number,
+): number {
+  const elapsed = currentTick - stuckSince;
+  const driftRate = corruption < 60 ? 0.3 : corruption < 80 ? 0.6 : 1.0;
+  const drift = elapsed * driftRate * (Math.sin(stuckSince * 0.7) > 0 ? -1 : 1);
+  return Math.max(0, Math.min(100, Math.round(realValue + drift)));
+}
+
+// ─── Context-aware hidden messages ──────────────────────────────────────────
+
+const CONTEXT_MESSAGES: ((ctx: { depth: string; contactCount: number; crewCount: number }) => string)[] = [
+  ({ depth }) => depth === "abyss" ? "THE ABYSS BREATHES BACK" : "DEEPER. GO DEEPER.",
+  ({ contactCount }) => contactCount > 3 ? "THEY ARE COUNTING YOU TOO" : "YOU ARE NOT ALONE",
+  ({ crewCount }) => crewCount > 0 ? "YOUR CREW WHISPERS ABOUT YOU" : "THE EMPTY STATIONS REMEMBER",
+  ({ depth }) => depth === "surface" ? "THE SKY IS JUST ANOTHER OCEAN" : "LIGHT DOES NOT REACH HERE",
+  ({ contactCount }) => contactCount === 0 ? "THE SILENCE IS LOUDER THAN SONAR" : `${contactCount} CONTACTS. ${contactCount + 1} ENTITIES.`,
+  ({ crewCount }) => crewCount > 2 ? "ONE OF THEM IS NOT CREW" : "WHO IS MANNING THE HELM",
+];
+
+export function getContextHiddenMessage(
+  depth: string,
+  contactCount: number,
+  crewCount: number,
+  rng: () => number,
+): string {
+  // 30% chance to use context-aware message, 70% use generic pool
+  if (rng() < 0.3) {
+    const factory = CONTEXT_MESSAGES[Math.floor(rng() * CONTEXT_MESSAGES.length)];
+    return factory({ depth, contactCount, crewCount });
+  }
+  return HIDDEN_MESSAGES[Math.floor(rng() * HIDDEN_MESSAGES.length)];
+}
+
 // ─── Character bleed helper ──────────────────────────────────────────────────
 
 /**

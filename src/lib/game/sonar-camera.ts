@@ -159,9 +159,9 @@ const BASE_DEPTH_STYLE: Record<DepthBand, XRayDepthStyle> = {
     hasCeiling: true,
     hasFloor: true,
     horizonFrac: 0.5,
-    tightness: 0.35,
+    tightness: 0.5,
     projK: 94,
-    vertScale: 0.42,
+    vertScale: 0.52,
     ambient: 0.005,
     floorGain: 1,
     sliceCount: 28,
@@ -177,9 +177,9 @@ const BASE_DEPTH_STYLE: Record<DepthBand, XRayDepthStyle> = {
     hasCeiling: true,
     hasFloor: true,
     horizonFrac: 0.5,
-    tightness: 0.55,
+    tightness: 0.75,
     projK: 104,
-    vertScale: 0.48,
+    vertScale: 0.58,
     ambient: 0.003,
     floorGain: 1,
     sliceCount: 24,
@@ -976,27 +976,27 @@ export function captureSnapshot(
         // Skip in open areas — no visible floor/ceil in big caverns
         if (tunnelR > terrainStyle.cavernCutoff) continue;
 
-        // ── FIX: much larger opening fraction so the view isn't squished ──
-        // Old: openFrac = tunnelR * 0.05 → a tunnel with tunnelR=10 gave openFrac=0.5
-        // New: use a sqrt curve so narrow tunnels still feel tight but the
-        // opening doesn't collapse to a few pixels at moderate widths.
+        // Opening fraction: how much of the frame the tunnel carves out.
+        // Narrow tunnels (tunnelR=5) → small opening, visible floor/ceil.
+        // Wide caverns (tunnelR=30) → large opening, floor/ceil only at edges.
+        // Use sqrt for a curve that doesn't crush narrow tunnels.
         const rawOpen = tunnelR / terrainStyle.cavernCutoff; // 0–1
-        const openFrac = 0.25 + rawOpen * 1.5;  // 0.25–1.75
+        const openFrac = 0.15 + Math.sqrt(rawOpen) * 0.65;  // 0.15–0.8
 
         const sampX = px + rdx * samp.dist;
         const sampY = py + rdy * samp.dist;
-        const heightVar = 0.8 + 0.4 * hash(Math.floor(sampX * 0.08) * 31 + Math.floor(sampY * 0.08) * 53);
-        const openH = projK * openFrac * terrainStyle.openingScale * (1.3 - tightness * 0.4) * heightVar / perpD;
+        const heightVar = 0.85 + 0.3 * hash(Math.floor(sampX * 0.08) * 31 + Math.floor(sampY * 0.08) * 53);
+        const openH = projK * openFrac * terrainStyle.openingScale * (1.3 - tightness * 0.5) * heightVar / perpD;
         const newCeil = Math.floor(horizon - openH * 0.5);
         const newFloor = Math.ceil(horizon + openH * 0.5);
         // Fade brightness based on distance — distant surfaces are dimmer
-        const fadeBright = Math.max(0.04, 0.45 - samp.dist / VIEW_DIST * 0.4);
+        const fadeBright = Math.max(0.06, 0.6 - samp.dist / VIEW_DIST * 0.45);
 
         // Ceiling surface
         if (hasCeiling && newCeil > ceilLine) {
           for (let row = ceilLine; row < Math.min(newCeil, INT_H); row++) {
             const tex = 0.55 + 0.4 * hash(col * 7 + row * 13 + Math.floor(samp.dist * 0.3));
-            buf[row * INT_W + col] = Math.max(buf[row * INT_W + col], fadeBright * tex * 0.7);
+            buf[row * INT_W + col] = Math.max(buf[row * INT_W + col], fadeBright * tex);
           }
           ceilLine = newCeil;
         }
@@ -1005,7 +1005,7 @@ export function captureSnapshot(
           const floorMult = depthStyle.floorGain;
           for (let row = Math.max(0, newFloor + 1); row <= floorLine; row++) {
             const tex = 0.6 + 0.35 * hash(col * 11 + row * 19 + Math.floor(samp.dist * 0.3));
-            buf[row * INT_W + col] = Math.max(buf[row * INT_W + col], fadeBright * tex * floorMult * 0.7);
+            buf[row * INT_W + col] = Math.max(buf[row * INT_W + col], fadeBright * tex * floorMult);
           }
           floorLine = newFloor;
         }
@@ -1036,21 +1036,25 @@ export function captureSnapshot(
       const botFine = (hash(colSeed * 3 + col + 600) - 0.5) * 0.12;
       const botProfile = botCoarse + botMed + botFine;
 
-      const proxH = projK / Math.max(4, perpDist);
+      // proxH is the base projection height for a wall at this distance.
+      // projK/perpDist alone gives too few pixels at moderate distances,
+      // so we scale it up significantly to fill the frame properly.
+      const proxH = (projK * 1.8) / Math.max(4, perpDist);
       const narrowFactor = 1.0 + tightness * (1.0 - Math.min(1, Math.max(0, -prevSD) / 20));
 
       let wallTop: number, wallBot: number;
       if (depth === "periscope") {
-        const peakH = proxH * (0.3 + topProfile * 0.7) * narrowFactor;
-        wallBot = Math.min(floorLine, Math.ceil(horizon + proxH * 0.3 * (0.5 + botProfile)));
+        const peakH = proxH * (0.4 + topProfile * 0.8) * narrowFactor;
+        wallBot = Math.min(floorLine, Math.ceil(horizon + proxH * 0.35 * (0.5 + botProfile)));
         wallTop = Math.max(0, Math.floor(wallBot - peakH));
       } else if (depth === "surface") {
-        const peakH = proxH * 0.15 * (topProfile + 0.2);
-        wallBot = Math.min(floorLine, Math.ceil(horizon + proxH * 0.1));
+        const peakH = proxH * 0.2 * (topProfile + 0.3);
+        wallBot = Math.min(floorLine, Math.ceil(horizon + proxH * 0.15));
         wallTop = Math.max(0, Math.floor(wallBot - peakH));
       } else {
-        const ceilDrop = proxH * (0.25 + topProfile * 0.45) * narrowFactor;
-        const floorRise = proxH * (0.2 + botProfile * 0.4) * narrowFactor;
+        // Deep/abyss: walls extend both above and below horizon
+        const ceilDrop = proxH * (0.4 + topProfile * 0.55) * narrowFactor;
+        const floorRise = proxH * (0.35 + botProfile * 0.5) * narrowFactor;
         wallTop = Math.max(ceilLine, Math.floor(horizon - ceilDrop));
         wallBot = Math.min(floorLine, Math.ceil(horizon + floorRise));
       }
@@ -1454,4 +1458,116 @@ export function findOpenRegion(buf: Float32Array, threshold: number = 0.02): {
 export function sampleRGBA(rgba: Uint8ClampedArray, x: number, y: number): [number, number, number, number] {
   const pi = (y * INT_W + x) * 4;
   return [rgba[pi], rgba[pi + 1], rgba[pi + 2], rgba[pi + 3]];
+}
+
+/**
+ * Per-column analysis: for each column, find the topmost and bottommost row
+ * with brightness above `threshold`, yielding the wall/content height in that column.
+ */
+export function columnProfile(buf: Float32Array, threshold: number = 0.05): {
+  /** For each column: { top, bottom, height } in pixel rows, or null if no content */
+  columns: Array<{ top: number; bottom: number; height: number } | null>;
+  /** Fraction of columns that have any content */
+  coverageFrac: number;
+  /** Mean column height (pixels) across columns that have content */
+  meanHeight: number;
+  /** Median column height (pixels) across columns that have content */
+  medianHeight: number;
+  /** Max column height (pixels) */
+  maxHeight: number;
+} {
+  const columns: Array<{ top: number; bottom: number; height: number } | null> = [];
+  const heights: number[] = [];
+
+  for (let x = 0; x < INT_W; x++) {
+    let top = -1;
+    let bottom = -1;
+    for (let y = 0; y < INT_H; y++) {
+      if (buf[y * INT_W + x] > threshold) {
+        if (top === -1) top = y;
+        bottom = y;
+      }
+    }
+    if (top === -1) {
+      columns.push(null);
+    } else {
+      const height = bottom - top + 1;
+      columns.push({ top, bottom, height });
+      heights.push(height);
+    }
+  }
+
+  heights.sort((a, b) => a - b);
+  return {
+    columns,
+    coverageFrac: heights.length / INT_W,
+    meanHeight: heights.length > 0 ? heights.reduce((a, b) => a + b, 0) / heights.length : 0,
+    medianHeight: heights.length > 0 ? heights[Math.floor(heights.length / 2)] : 0,
+    maxHeight: heights.length > 0 ? heights[heights.length - 1] : 0,
+  };
+}
+
+/**
+ * High-level scene metrics that answer: "is this frame visually readable?"
+ * Returns numeric values that can be asserted in tests without visual inspection.
+ */
+export function sceneMetrics(buf: Float32Array): {
+  /** Fraction of total pixels with brightness > 0.05 */
+  fillFrac: number;
+  /** Fraction of total pixels with brightness > 0.15 (solid content, not faint fill) */
+  solidFrac: number;
+  /** Row-averaged brightness profile (one value per row) */
+  rowProfile: number[];
+  /** The vertical span (in fraction of frame) between the topmost and bottommost
+   *  rows that have average brightness > 0.03 */
+  verticalSpan: number;
+  /** Mean brightness of the top third, middle third, bottom third */
+  thirdsMean: [number, number, number];
+  /** Number of rows where >50% of columns have brightness > 0.05 */
+  substantialRows: number;
+} {
+  const fillCount = countBrightPixels(buf, 0.05);
+  const solidCount = countBrightPixels(buf, 0.15);
+  const total = INT_W * INT_H;
+
+  const rowProfile: number[] = [];
+  for (let y = 0; y < INT_H; y++) {
+    let sum = 0;
+    for (let x = 0; x < INT_W; x++) {
+      sum += buf[y * INT_W + x];
+    }
+    rowProfile.push(sum / INT_W);
+  }
+
+  let topRow = 0;
+  let bottomRow = INT_H - 1;
+  for (let y = 0; y < INT_H; y++) {
+    if (rowProfile[y] > 0.03) { topRow = y; break; }
+  }
+  for (let y = INT_H - 1; y >= 0; y--) {
+    if (rowProfile[y] > 0.03) { bottomRow = y; break; }
+  }
+
+  const third = Math.floor(INT_H / 3);
+  const topStats = bandStats(buf, 0, third);
+  const midStats = bandStats(buf, third, third * 2);
+  const botStats = bandStats(buf, third * 2, INT_H);
+
+  let substantialRows = 0;
+  for (let y = 0; y < INT_H; y++) {
+    let colsAbove = 0;
+    for (let x = 0; x < INT_W; x++) {
+      if (buf[y * INT_W + x] > 0.05) colsAbove++;
+    }
+    if (colsAbove > INT_W * 0.5) substantialRows++;
+  }
+
+  return {
+    fillFrac: fillCount / total,
+    solidFrac: solidCount / total,
+    rowProfile,
+    verticalSpan: (bottomRow - topRow + 1) / INT_H,
+    thirdsMean: [topStats.mean, midStats.mean, botStats.mean],
+    substantialRows,
+  };
 }

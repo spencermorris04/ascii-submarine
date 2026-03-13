@@ -1,0 +1,120 @@
+/* ─── Terminal Entry Animations ─────────────────────────────────────────────── */
+/* Brings the terminal log to life with slide-in, tone borders, and glow.      */
+
+/* Entry slide-in from left with opacity fade */
+@keyframes entrySlideIn {
+  from {
+    opacity: 0.3;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.entryAnimate {
+  animation: entrySlideIn 200ms ease-out both;
+}
+
+/* ─── Tone-specific left borders ────────────────────────────────────────────── */
+
+@keyframes borderPulseAmber {
+  0%, 100% { border-left-color: rgba(255, 200, 80, 0.6); }
+  50% { border-left-color: rgba(255, 200, 80, 1); }
+}
+
+@keyframes borderFlashRed {
+  from { background-color: rgba(255, 60, 40, 0.12); }
+  to { background-color: transparent; }
+}
+
+@keyframes borderGlowGreen {
+  0%, 100% { border-left-color: rgba(92, 255, 192, 0.4); }
+  50% { border-left-color: rgba(92, 255, 192, 0.9); }
+}
+
+@keyframes borderGlowPurple {
+  0%, 100% { border-left-color: rgba(180, 120, 255, 0.4); }
+  50% { border-left-color: rgba(180, 120, 255, 0.9); }
+}
+
+.borderWarning {
+  border-left: 2px solid rgba(255, 200, 80, 0.6);
+  animation: borderPulseAmber 1.6s ease-in-out infinite;
+}
+
+.borderAlert {
+  border-left: 2px solid rgba(255, 60, 40, 0.8);
+  animation: borderFlashRed 400ms ease-out both;
+}
+
+.borderMystery {
+  border-left: 2px solid rgba(92, 255, 192, 0.5);
+  animation: borderGlowGreen 2s ease-in-out infinite;
+}
+
+.borderWhisper {
+  border-left: 2px solid rgba(180, 120, 255, 0.5);
+  animation: borderGlowPurple 2.4s ease-in-out infinite;
+}
+
+/* ─── Scroll momentum glow ──────────────────────────────────────────────────── */
+
+@keyframes scrollGlowFade {
+  from { opacity: 0.6; }
+  to { opacity: 0; }
+}
+
+.scrollGlow {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 24px;
+  background: linear-gradient(to top, rgba(92, 255, 192, 0.08), transparent);
+  pointer-events: none;
+  animation: scrollGlowFade 400ms ease-out both;
+}
+
+/* ─── Timestamp styling ─────────────────────────────────────────────────────── */
+
+.tickStamp {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── Corruption effects ────────────────────────────────────────────────────── */
+
+@keyframes scrambleFlicker {
+  0%, 40% { opacity: 1; }
+  20% { opacity: 0.7; letter-spacing: 0.1em; }
+}
+
+.scrambled {
+  animation: scrambleFlicker 500ms ease-out both;
+  color: rgba(255, 200, 100, 0.8);
+}
+
+.speakerCorrupt {
+  color: rgba(180, 120, 255, 0.7);
+  font-style: italic;
+}
+
+/* ─── Reduced motion ────────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .entryAnimate { animation: none; }
+  .borderWarning { animation: none; }
+  .borderAlert { animation: none; }
+  .borderMystery { animation: none; }
+  .borderWhisper { animation: none; }
+  .scrollGlow { animation: none; opacity: 0; }
+  .scrambled { animation: none; }
+}
+
+[data-reduce-motion="true"] .entryAnimate { animation: none; }
+[data-reduce-motion="true"] .borderWarning { animation: none; }
+[data-reduce-motion="true"] .borderAlert { animation: none; }
+[data-reduce-motion="true"] .borderMystery { animation: none; }
+[data-reduce-motion="true"] .borderWhisper { animation: none; }
+[data-reduce-motion="true"] .scrollGlow { animation: none; opacity: 0; }

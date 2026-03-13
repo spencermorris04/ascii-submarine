@@ -24,6 +24,35 @@
     radial-gradient(circle at center, rgba(32, 211, 135, 0.14), transparent 45%);
   mix-blend-mode: screen;
   pointer-events: none;
+  animation: scanlineScroll 10s linear infinite;
+}
+
+/* CRT vertical scan drift — scrolls scanlines downward */
+@keyframes scanlineScroll {
+  from { background-position: 0 0, center; }
+  to { background-position: 0 50px, center; }
+}
+
+/* Page shell second vignette — electron beam focus drift */
+.pageShell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at calc(50% + var(--vig-x, 0%)) calc(50% + var(--vig-y, 0%)),
+    transparent 40%,
+    rgba(0, 0, 0, 0.25) 100%
+  );
+  pointer-events: none;
+  z-index: 2;
+  animation: vignetteShift 12s ease-in-out infinite alternate;
+}
+
+@keyframes vignetteShift {
+  0% { --vig-x: -1%; --vig-y: -1%; }
+  33% { --vig-x: 1.5%; --vig-y: 0.5%; }
+  66% { --vig-x: -0.5%; --vig-y: 1%; }
+  100% { --vig-x: 1%; --vig-y: -1.5%; }
 }
 
 /* ─── Too-small guard ───────────────────────────────────────────────────────── */
@@ -69,6 +98,28 @@
   padding: 0.5rem;
   max-width: 1600px;
   margin: 0 auto;
+}
+
+/* Film grain noise overlay */
+.cockpit::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAJElEQVQIW2P8////fwYGBgYmBhBgZGT8D2IBBZgYQIARxAQAF0oEBfbwU40AAAAASUVORK5CYII=");
+  background-repeat: repeat;
+  opacity: 0.03;
+  pointer-events: none;
+  z-index: 50;
+  animation: grainShift 0.1s steps(4) infinite;
+  mix-blend-mode: overlay;
+}
+
+@keyframes grainShift {
+  0% { background-position: 0 0; }
+  25% { background-position: -3px 2px; }
+  50% { background-position: 2px -1px; }
+  75% { background-position: -1px -3px; }
+  100% { background-position: 3px 1px; }
 }
 
 /* ─── Top bar ─────────────────────────────────────────────────────────────── */
@@ -373,6 +424,21 @@
     inset 0 0 0 1px rgba(172, 255, 212, 0.06),
     0 0 40px rgba(39, 177, 124, 0.12);
   backdrop-filter: blur(10px);
+  animation: panelBreathe 4s ease-in-out infinite;
+}
+
+/* Panel border phosphor breathing — subtle glow expansion */
+@keyframes panelBreathe {
+  0%, 100% {
+    box-shadow:
+      inset 0 0 0 1px rgba(172, 255, 212, 0.06),
+      0 0 40px rgba(39, 177, 124, 0.12);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 1px rgba(172, 255, 212, 0.09),
+      0 0 50px rgba(39, 177, 124, 0.16);
+  }
 }
 
 .opsPanel {
@@ -1546,7 +1612,26 @@
 
 .cockpit[data-corruption="critical"] .sensorPanel,
 .cockpit[data-corruption="critical"] .opsPanel {
-  filter: hue-rotate(25deg) saturate(1.4);
+  filter: hue-rotate(25deg) saturate(1.4) drop-shadow(0 0 8px rgba(180, 60, 255, 0.3));
+}
+
+/* Critical corruption: panels breathe purple instead of green */
+.cockpit[data-corruption="critical"] .sensorPanel,
+.cockpit[data-corruption="critical"] .opsPanel {
+  animation: panelBreatheCorrupt 2.5s ease-in-out infinite;
+}
+
+@keyframes panelBreatheCorrupt {
+  0%, 100% {
+    box-shadow:
+      inset 0 0 0 1px rgba(200, 150, 255, 0.1),
+      0 0 40px rgba(120, 50, 180, 0.15);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 1px rgba(200, 150, 255, 0.2),
+      0 0 60px rgba(120, 50, 180, 0.25);
+  }
 }
 
 @keyframes corruptionCritical {
@@ -1727,6 +1812,30 @@
   border-color: rgba(100, 180, 255, 0.25);
 }
 
+/* Deep — subtle blue tint on panels */
+.cockpit[data-depth-band="deep"] .sensorPanel,
+.cockpit[data-depth-band="deep"] .opsPanel {
+  border-color: rgba(100, 160, 255, 0.18);
+}
+
+.cockpit[data-depth-band="deep"] .backgroundGlow {
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(60, 140, 255, 0.025) 0,
+      rgba(60, 140, 255, 0.025) 1px,
+      transparent 2px,
+      transparent 5px
+    ),
+    radial-gradient(circle at center, rgba(40, 100, 180, 0.1), transparent 45%);
+}
+
+/* Abyss — panels get red-tinted borders */
+.cockpit[data-depth-band="abyss"] .sensorPanel,
+.cockpit[data-depth-band="abyss"] .opsPanel {
+  border-color: rgba(255, 80, 60, 0.22);
+}
+
 .cockpit[data-depth-band="deep"] .depthNodeActive {
   color: #7bc4ff !important;
   text-shadow: 0 0 6px rgba(100, 170, 255, 0.4);
@@ -1763,11 +1872,13 @@
   0%, 100% {
     letter-spacing: inherit;
     opacity: 1;
+    filter: brightness(1);
     text-shadow: 0 0 5px rgba(114, 255, 176, 0.82), 0 0 16px rgba(44, 181, 117, 0.32);
   }
   50% {
     letter-spacing: 0.03em;
     opacity: 0.95;
+    filter: brightness(0.92);
     text-shadow: 0 0 8px rgba(114, 255, 176, 0.6), 0 0 24px rgba(44, 181, 117, 0.5);
   }
 }
@@ -1810,12 +1921,12 @@
 }
 
 @keyframes phantomFlicker {
-  0% { opacity: 0; transform: translateX(-2px); }
-  15% { opacity: 0.6; transform: none; }
-  40% { opacity: 0.35; }
-  60% { opacity: 0.55; transform: translateX(1px); }
-  85% { opacity: 0.2; }
-  100% { opacity: 0; transform: translateX(-1px); }
+  0% { opacity: 0; transform: translateX(-2px) scale(1.04); filter: blur(4px); }
+  15% { opacity: 0.6; transform: none; filter: blur(1px); }
+  40% { opacity: 0.35; filter: blur(0); }
+  60% { opacity: 0.55; transform: translateX(1px); filter: blur(0); }
+  85% { opacity: 0.2; filter: blur(2px); }
+  100% { opacity: 0; transform: translateX(-1px) scale(0.98); filter: blur(4px); }
 }
 
 /* ─── Eldritch: hidden messages ───────────────────────────────────────────── */
