@@ -37,7 +37,8 @@ import {
   generateStaticText,
   type GaugeLabel,
 } from "@/lib/game/eldritch";
-import type { CampaignAction, CampaignState, DepthBand, GameAction, GameState, TerminalEntry } from "@/lib/game/types";
+import type { CampaignAction, CampaignState, DepthBand, GameAction, GameState, TerminalEntry, TutorialProgress } from "@/lib/game/types";
+import { TutorialOverlay } from "./TutorialOverlay";
 import {
   alertAttr,
   batteryAttr,
@@ -596,6 +597,7 @@ function OpsPanel({
   stuckGauges,
   gaugeStatic,
   onUnstickGauge,
+  tutorial,
 }: {
   state: GameState;
   onAction: (a: GameAction) => void;
@@ -611,6 +613,14 @@ function OpsPanel({
   stuckGauges: Record<string, string>;
   gaugeStatic: Set<string>;
   onUnstickGauge: (label: string) => void;
+  tutorial?: {
+    instruction: string;
+    detail: string[];
+    highlightKeys?: string[];
+    highlightGauge?: string;
+    totalSteps: number;
+    isStepComplete: boolean;
+  };
 }) {
   const mission = missionStatus(state);
   const hint = deriveInputHint(state);
@@ -724,6 +734,19 @@ function OpsPanel({
         </button>
       </div>
 
+      {/* Tutorial overlay */}
+      {state.tutorialProgress && tutorial && (
+        <TutorialOverlay
+          tutorialProgress={state.tutorialProgress}
+          currentInstruction={tutorial.instruction}
+          currentDetail={tutorial.detail}
+          highlightKeys={tutorial.highlightKeys}
+          highlightGauge={tutorial.highlightGauge}
+          totalSteps={tutorial.totalSteps}
+          isStepComplete={tutorial.isStepComplete}
+        />
+      )}
+
       {/* Vitals strip — compact horizontal row */}
       <div className={styles.vitalsStrip}>
         <StatusBlock {...gaugeProps("Hull", `${Math.round(state.player.hull)}%`, state.player.hull < 35)} />
@@ -812,10 +835,27 @@ function OpsPanel({
               />
             </form>
             <div className={styles.quickControls}>
-              <button type="button" onClick={() => onAction({ type: "PING" })}>Ping</button>
-              <button type="button" onClick={() => onAction({ type: "LOCK_TARGET" })}>Lock</button>
-              <button type="button" onClick={() => onAction({ type: "FIRE" })}>Fire</button>
-              <button type="button" onClick={() => onAction({ type: "QUIET" })}>Quiet</button>
+              {([
+                { key: "SPACE", label: "Ping", action: { type: "PING" as const } },
+                { key: "L", label: "Lock", action: { type: "LOCK_TARGET" as const } },
+                { key: "F", label: "Fire", action: { type: "FIRE" as const } },
+                { key: "Q", label: "Quiet", action: { type: "QUIET" as const } },
+              ] as const).map((btn) => {
+                const hlKeys = tutorial?.highlightKeys;
+                const isHighlighted = hlKeys?.includes(btn.key);
+                const isTutorialActive = !!state.tutorialProgress && state.tutorialProgress.mode === "guided";
+                const isDimmed = isTutorialActive && !isHighlighted && hlKeys && hlKeys.length > 0;
+                return (
+                  <button
+                    key={btn.key}
+                    type="button"
+                    className={`${isHighlighted ? styles.tutorialHighlight : ""} ${isDimmed ? styles.tutorialDimmed : ""}`}
+                    onClick={() => onAction(btn.action)}
+                  >
+                    {btn.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

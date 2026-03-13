@@ -392,6 +392,39 @@ export interface HudSnapshot {
   targetable: boolean;
 }
 
+// ─── Tutorial types ─────────────────────────────────────────────────────────────
+
+export interface TutorialStep {
+  id: string;
+  instruction: string;
+  detail: string[];
+  highlightKeys?: string[];
+  highlightGauge?: string;
+  allowedActions: Array<GameAction["type"]> | "all";
+  completionCondition: (state: GameState) => boolean;
+  autoAdvanceDelay?: number;
+  minTick?: number;
+}
+
+export interface TutorialNudge {
+  id: string;
+  flag: string;
+  tickThreshold: number;
+  condition: (state: GameState) => boolean;
+  message: string[];
+  priority: number;
+}
+
+export interface TutorialProgress {
+  mode: "guided" | "supervised";
+  currentStepIndex: number;
+  stepCompletedTick: number | null;
+  nudgeTick: number;
+  completedStepIds: string[];
+  stuckTicks: number;
+  lastActionTick: number;
+}
+
 // ─── Top-level game state ──────────────────────────────────────────────────────
 
 export interface GameState {
@@ -438,6 +471,8 @@ export interface GameState {
   // Monster encounter timer — tick when a monster was last near the player
   lastMonsterEncounterTick: number;
   monsterSpawnCounter: number; // how many forced spawns have occurred
+  // Tutorial progress (optional — present only during tutorial missions)
+  tutorialProgress?: TutorialProgress | null;
 }
 
 export interface LoadoutMods {

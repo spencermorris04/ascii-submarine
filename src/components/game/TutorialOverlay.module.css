@@ -1,0 +1,191 @@
+/* ─── Tutorial Overlay ──────────────────────────────────────────────────────── */
+
+/* ─── Guided mode panel ─────────────────────────────────────────────────────── */
+
+.guidedPanel {
+  position: relative;
+  z-index: 30;
+  background: rgba(0, 20, 10, 0.92);
+  border-bottom: 1px solid rgba(133, 255, 196, 0.3);
+  box-shadow: 0 2px 16px rgba(0, 255, 100, 0.08);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+/* Progress bar */
+.progressBar {
+  height: 3px;
+  width: 100%;
+  background: rgba(133, 255, 196, 0.08);
+}
+
+.progressFill {
+  height: 100%;
+  background: #00ff41;
+  box-shadow: 0 0 6px rgba(0, 255, 65, 0.5);
+  transition: width 0.4s ease;
+}
+
+/* Step counter */
+.stepCounter {
+  padding: 0.35rem 0.75rem 0;
+  font-size: 0.5rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(180, 255, 220, 0.38);
+}
+
+/* Instruction text */
+.instruction {
+  padding: 0.25rem 0.75rem 0.15rem;
+  font-size: 0.88rem;
+  font-weight: bold;
+  letter-spacing: 0.08em;
+  color: #00ff41;
+  text-shadow: 0 0 8px rgba(0, 255, 65, 0.4);
+  animation: tutorialFadeIn 0.3s ease;
+}
+
+/* Detail text */
+.detailList {
+  padding: 0 0.75rem 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.detailLine {
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  color: rgba(180, 255, 220, 0.65);
+  line-height: 1.4;
+  animation: tutorialFadeIn 0.3s ease;
+}
+
+/* Key badges */
+.keyBadges {
+  display: flex;
+  gap: 0.35rem;
+  padding: 0 0.75rem 0.45rem;
+  flex-wrap: wrap;
+}
+
+.keyBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid rgba(0, 255, 65, 0.45);
+  background: rgba(0, 40, 20, 0.8);
+  color: #00ff41;
+  font-size: 0.62rem;
+  font-weight: bold;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  animation: keyPulse 1.5s ease-in-out infinite;
+}
+
+/* Completion indicator */
+.completionMark {
+  padding: 0.2rem 0.75rem 0.35rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.1em;
+  color: #00ff41;
+  animation: tutorialFadeIn 0.3s ease;
+}
+
+/* ─── Supervised mode toasts ─────────────────────────────────────────────────── */
+
+.toastContainer {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  pointer-events: none;
+  max-width: 280px;
+}
+
+.toast {
+  background: rgba(0, 20, 10, 0.92);
+  border: 1px solid rgba(255, 153, 0, 0.35);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+  padding: 0.45rem 0.65rem;
+  animation: toastSlideIn 0.3s ease, toastFadeOut 0.5s ease 5.5s forwards;
+  pointer-events: auto;
+}
+
+.toastPrefix {
+  font-size: 0.5rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #ff9900;
+  margin-bottom: 0.2rem;
+}
+
+.toastMessage {
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  color: rgba(180, 255, 220, 0.75);
+  line-height: 1.4;
+}
+
+/* ─── Animations ─────────────────────────────────────────────────────────────── */
+
+@keyframes tutorialFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes keyPulse {
+  0%, 100% {
+    box-shadow: 0 0 4px rgba(0, 255, 65, 0.2);
+  }
+  50% {
+    box-shadow: 0 0 10px rgba(0, 255, 65, 0.5), 0 0 20px rgba(0, 255, 65, 0.15);
+  }
+}
+
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(40px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes toastFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* ─── Reduced motion ─────────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .keyBadge {
+    animation: none;
+  }
+  .toast {
+    animation: none;
+  }
+  .instruction,
+  .detailLine,
+  .completionMark {
+    animation: none;
+  }
+}

@@ -233,7 +233,7 @@ function CampaignMap({
 
   // Group zones by tier for display
   const allZoneIds = Object.keys(ZONE_TEMPLATES);
-  const tiers = [1, 2, 3, 4, 5];
+  const tiers = [0, 1, 2, 3, 4, 5];
 
   const selectedZone = run.currentZoneId
     ? getZoneTemplate(run.currentZoneId)
@@ -277,11 +277,11 @@ function CampaignMap({
               .filter((z) => z.tier === tier);
             if (zonesInTier.length === 0) return null;
 
-            const tierLabels = ["I — Patrol", "II — Engagement", "III — Descent", "IV — The Deep", "V — Terminus"];
+            const tierLabels = ["0 — Training", "I — Patrol", "II — Engagement", "III — Descent", "IV — The Deep", "V — Terminus"];
 
             return (
               <div key={tier}>
-                <div className={styles.tierSeparator}>Tier {tierLabels[tier - 1]}</div>
+                <div className={styles.tierSeparator}>Tier {tierLabels[tier]}</div>
                 {zonesInTier.map((zone) => {
                   const isCompleted = completedSet.has(zone.id);
                   const isAvailable = availableIds.includes(zone.id);
@@ -293,11 +293,14 @@ function CampaignMap({
                   else if (isSelected) cardClass = styles.zoneCardSelected;
                   else if (isLocked) cardClass = styles.zoneCardLocked;
 
+                  const isTutorialZone = zone.id.includes("tutorial");
+
                   return (
                     <div
                       key={zone.id}
                       className={cardClass}
                       onClick={isAvailable && !isCompleted ? () => onAction({ type: "CHOOSE_ZONE", zoneId: zone.id }) : undefined}
+                      style={isTutorialZone && !isCompleted ? { borderColor: "rgba(255, 153, 0, 0.35)" } : undefined}
                     >
                       <div className={styles.zoneTier}>
                         {isCompleted ? "CLEAR" : isAvailable ? "OPEN" : "???"}
@@ -305,12 +308,30 @@ function CampaignMap({
                       <div>
                         <div className={styles.zoneName}>
                           {isLocked ? "???" : zone.name}
+                          {isTutorialZone && !isLocked && (
+                            <span style={{
+                              marginLeft: "0.5rem",
+                              fontSize: "0.52rem",
+                              letterSpacing: "0.14em",
+                              color: "#ff9900",
+                              verticalAlign: "middle",
+                            }}>
+                              TRAINING
+                            </span>
+                          )}
                         </div>
                         {!isLocked && (
                           <div className={styles.zoneDesc}>
-                            {zone.corruptionGain > 0 ? `+${zone.corruptionGain} corruption` : "Standard ops"}
-                            {" · "}
-                            {zone.monsterPresence !== "none" ? "Hostile fauna" : "Clear waters"}
+                            {isTutorialZone
+                              ? (!isCompleted ? "Required" : "Training complete")
+                              : (
+                                <>
+                                  {zone.corruptionGain > 0 ? `+${zone.corruptionGain} corruption` : "Standard ops"}
+                                  {" · "}
+                                  {zone.monsterPresence !== "none" ? "Hostile fauna" : "Clear waters"}
+                                </>
+                              )
+                            }
                           </div>
                         )}
                       </div>
@@ -580,46 +601,77 @@ function DebriefScreen({
   onAction: (a: CampaignAction) => void;
 }) {
   const debrief = state.lastDebrief!;
+  const isTutorialDebrief = debrief.zoneName.toLowerCase().includes("tutorial")
+    || debrief.zoneName.toLowerCase().includes("training");
 
   return (
     <div className={styles.panel}>
       <div className={styles.panelHeader}>
-        <span>Mission Debrief — {debrief.zoneName}</span>
-        <span className={styles.panelHeaderRight}>Zone Complete</span>
+        <span>{isTutorialDebrief ? "Training Debrief" : "Mission Debrief"} — {debrief.zoneName}</span>
+        <span className={styles.panelHeaderRight}>
+          {isTutorialDebrief ? "Training Complete" : "Zone Complete"}
+        </span>
       </div>
 
       <div className={styles.panelBody}>
-        <div className={styles.debriefGrid}>
-          <div className={styles.debriefItem}>
-            <span>Submarines</span>
-            <strong>{debrief.killsSubs} destroyed</strong>
+        {isTutorialDebrief && (
+          <div className={styles.briefing}>
+            <p style={{ color: "#ff9900", letterSpacing: "0.14em", textTransform: "uppercase", fontSize: "0.72rem", marginBottom: "0.5rem" }}>
+              TRAINING COMPLETE — Ready for deployment
+            </p>
+            <p>Skills demonstrated: sonar operation, navigation, target engagement, evasive maneuvers.</p>
+            <p>You are cleared for active combat operations. Good hunting, Captain.</p>
           </div>
-          <div className={styles.debriefItem}>
-            <span>Boats</span>
-            <strong>{debrief.killsBoats} destroyed</strong>
-          </div>
-          <div className={styles.debriefItem}>
-            <span>Hull</span>
-            <strong>{debrief.hullRemaining}% remaining</strong>
-          </div>
-          <div className={styles.debriefItem}>
-            <span>Network Alert</span>
-            <strong>{debrief.networkAlert}</strong>
-          </div>
-          <div className={styles.debriefItem}>
-            <span>Time</span>
-            <strong>{debrief.ticksElapsed} ticks</strong>
-          </div>
-          <div className={styles.debriefItem}>
-            <span>Corruption</span>
-            <strong>+{debrief.corruptionGained}</strong>
-          </div>
-        </div>
+        )}
 
-        <div className={styles.salvageTotal}>
-          <span>Salvage Earned</span>
-          +{debrief.salvageEarned}
-        </div>
+        {!isTutorialDebrief && (
+          <div className={styles.debriefGrid}>
+            <div className={styles.debriefItem}>
+              <span>Submarines</span>
+              <strong>{debrief.killsSubs} destroyed</strong>
+            </div>
+            <div className={styles.debriefItem}>
+              <span>Boats</span>
+              <strong>{debrief.killsBoats} destroyed</strong>
+            </div>
+            <div className={styles.debriefItem}>
+              <span>Hull</span>
+              <strong>{debrief.hullRemaining}% remaining</strong>
+            </div>
+            <div className={styles.debriefItem}>
+              <span>Network Alert</span>
+              <strong>{debrief.networkAlert}</strong>
+            </div>
+            <div className={styles.debriefItem}>
+              <span>Time</span>
+              <strong>{debrief.ticksElapsed} ticks</strong>
+            </div>
+            <div className={styles.debriefItem}>
+              <span>Corruption</span>
+              <strong>+{debrief.corruptionGained}</strong>
+            </div>
+          </div>
+        )}
+
+        {isTutorialDebrief && (
+          <div className={styles.debriefGrid}>
+            <div className={styles.debriefItem}>
+              <span>Hull</span>
+              <strong>{debrief.hullRemaining}% remaining</strong>
+            </div>
+            <div className={styles.debriefItem}>
+              <span>Time</span>
+              <strong>{debrief.ticksElapsed} ticks</strong>
+            </div>
+          </div>
+        )}
+
+        {!isTutorialDebrief && (
+          <div className={styles.salvageTotal}>
+            <span>Salvage Earned</span>
+            +{debrief.salvageEarned}
+          </div>
+        )}
 
         {/* Crew casualties */}
         {(debrief.crewLost.length > 0 || debrief.crewInjured.length > 0) && (
