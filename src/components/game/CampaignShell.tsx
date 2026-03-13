@@ -673,7 +673,22 @@ function DebriefScreen({
             <p style={{ color: "#ff9900", letterSpacing: "0.14em", textTransform: "uppercase", fontSize: "0.72rem", marginBottom: "0.5rem" }}>
               TRAINING COMPLETE — Ready for deployment
             </p>
-            <p>Skills demonstrated: sonar operation, navigation, target engagement, evasive maneuvers.</p>
+            {debrief.skillsChecklist && debrief.skillsChecklist.length > 0 ? (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "0.25rem 1rem", marginBottom: "0.5rem" }}>
+                {debrief.skillsChecklist.map((item) => (
+                  <div key={item.skill} style={{ display: "flex", alignItems: "center", gap: "0.35rem", fontSize: "0.72rem" }}>
+                    <span style={{ color: item.demonstrated ? "#00ff41" : "rgba(255,80,60,0.7)", fontWeight: "bold" }}>
+                      {item.demonstrated ? "\u2713" : "\u2717"}
+                    </span>
+                    <span style={{ color: item.demonstrated ? "rgba(180,255,220,0.85)" : "rgba(180,255,220,0.4)" }}>
+                      {item.skill}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p>Skills demonstrated: sonar operation, navigation, target engagement, evasive maneuvers.</p>
+            )}
             <p>You are cleared for active combat operations. Good hunting, Captain.</p>
           </div>
         )}

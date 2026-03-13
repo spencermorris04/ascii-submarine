@@ -39,6 +39,7 @@ import {
 } from "@/lib/game/eldritch";
 import type { CampaignAction, CampaignState, DepthBand, GameAction, GameState, TerminalEntry, TutorialProgress } from "@/lib/game/types";
 import { TutorialOverlay } from "./TutorialOverlay";
+import { getCurrentStep, getGhostText, GUIDED_STEPS, SECTION_LABELS } from "@/lib/game/tutorial-steps";
 import {
   alertAttr,
   batteryAttr,
@@ -227,13 +228,14 @@ interface StatusBlockProps {
   stuckValue?: string;
   staticText?: string | null;
   onUnstick?: () => void;
+  tutorialHighlight?: boolean;
 }
 
-function StatusBlock({ label, value, danger = false, stuck, stuckValue, staticText, onUnstick }: StatusBlockProps) {
+function StatusBlock({ label, value, danger = false, stuck, stuckValue, staticText, onUnstick, tutorialHighlight }: StatusBlockProps) {
   const displayed = stuck && stuckValue != null ? stuckValue : value;
   return (
     <div
-      className={`${styles.statusBlock} ${danger ? styles.danger : ""} ${stuck ? styles.gaugeStuck : ""}`}
+      className={`${styles.statusBlock} ${danger ? styles.danger : ""} ${stuck ? styles.gaugeStuck : ""} ${tutorialHighlight ? styles.tutorialGaugeHighlight : ""}`}
       onClick={stuck ? onUnstick : undefined}
     >
       <span>{label}</span>
@@ -285,6 +287,7 @@ function SensorPanel({
   showMap,
   onToggleMap,
   intensity,
+  tutorialWaypoint,
 }: {
   state: GameState;
   targetDetails: string;
@@ -292,6 +295,7 @@ function SensorPanel({
   showMap: boolean;
   onToggleMap: () => void;
   intensity: EnvironmentIntensity;
+  tutorialWaypoint?: "nearest-contact" | "extraction" | null;
 }) {
   const lockStage = getLockStage(state);
   const weakestAxis = state.lockSolution.weakestAxis ? ` ${state.lockSolution.weakestAxis.toUpperCase()}` : "";
@@ -465,7 +469,7 @@ function SensorPanel({
         </div>
       ) : (
         <div ref={containerRef} className={styles.sensorDisplay}>
-          <RadarCanvas state={state} width={canvasDims.width} height={canvasDims.height} corruption={corruption} />
+          <RadarCanvas state={state} width={canvasDims.width} height={canvasDims.height} corruption={corruption} tutorialWaypoint={tutorialWaypoint} />
           {/* Sonar camera inset — picture-in-picture */}
           <div ref={sonarInsetRef} className={styles.sonarInset}>
             <SonarCameraCanvas
@@ -753,6 +757,11 @@ function OpsPanel({
     highlightGauge?: string;
     totalSteps: number;
     isStepComplete: boolean;
+    ghostText?: string;
+    blockedAction: string | null;
+    blockedAtTick: number;
+    celebratingSection: string | null;
+    waypointTarget?: "nearest-contact" | "extraction";
   };
 }) {
   const mission = missionStatus(state);
@@ -908,6 +917,7 @@ function OpsPanel({
   const fireLocking = lockStageOps === "locked" || lockStageOps === "tracked";
   const fireLocked = lockStageOps === "fire-ready";
 
+  const tutorialHighlightGauge = tutorial?.highlightGauge ?? null;
   const gaugeProps = (label: string, value: string, danger?: boolean) => ({
     label,
     value,
@@ -916,6 +926,7 @@ function OpsPanel({
     stuckValue: stuckGauges[label],
     staticText: gaugeStatic.has(label) ? generateStaticText(5, Math.random) : null,
     onUnstick: () => onUnstickGauge(label),
+    tutorialHighlight: tutorialHighlightGauge === label,
   });
 
   return (
@@ -938,6 +949,9 @@ function OpsPanel({
           highlightGauge={tutorial.highlightGauge}
           totalSteps={tutorial.totalSteps}
           isStepComplete={tutorial.isStepComplete}
+          blockedAction={tutorial.blockedAction}
+          blockedAtTick={tutorial.blockedAtTick}
+          celebratingSection={tutorial.celebratingSection}
         />
       )}
 
@@ -1039,29 +1053,65 @@ function OpsPanel({
                 <span className={styles.prompt}>&gt;</span>
                 <input
                   aria-label="Terminal input"
-                  className={`${styles.terminalInput} ${isPossessed ? styles.terminalInputPossessed : ""}`}
+                  className={`${styles.terminalInput} ${isPossessed ? styles.terminalInputPossessed : ""} ${tutorial?.ghostText ? styles.terminalGhostText : ""}`}
                   value={input}
                   onChange={(event) => handleInputChange(event.target.value)}
                   onKeyDown={handleInputKeyDown}
-                  placeholder={hint}
+                  placeholder={tutorial?.ghostText ?? hint}
                 />
               </form>
               <div className={styles.quickControls}>
-                <button type="button" onClick={() => onAction({ type: "PING" })} disabled={state.player.passiveSonar}>Ping</button>
-                <button type="button" onClick={() => onAction({ type: "LOCK_TARGET" })}>Lock</button>
-                <button type="button" onClick={() => onAction({ type: "FIRE" })} data-locking={fireLocking || undefined} data-locked={fireLocked || undefined}>{fireLabel}</button>
-                <button type="button" onClick={() => onAction({ type: "QUIET" })}>Quiet</button>
-                <button type="button" onClick={() => onAction({ type: "KNUCKLE_TURN" })}>Knuckle</button>
-                <button
-                  type="button"
-                  onClick={() => onAction({ type: "TOGGLE_PASSIVE_SONAR" })}
-                  className={state.player.passiveSonar ? styles.activeToggle : ""}
-                >
-                  Passive
-                </button>
-                <button type="button" className={styles.gearBtn} onClick={onOpenSettings} title="Settings">
-                  &#9881;
-                </button>
+                {(() => {
+                  // Tutorial button styling: highlight allowed, dim blocked
+                  const isTutorial = !!tutorial && state.tutorialProgress?.mode === "guided";
+                  const allowedActions = isTutorial && tutorial ? (tutorial as { highlightKeys?: string[] }) : null;
+                  const isBlocked = tutorial?.blockedAction;
+                  const blockedRecent = isBlocked && tutorial?.blockedAtTick === state.tick;
+
+                  function btnClass(actionType: string, keys?: string[]): string {
+                    if (!isTutorial || !tutorial) return "";
+                    // Check if this button's action matches highlightKeys
+                    const isHighlightedByKey = tutorial.highlightKeys?.some((k) =>
+                      keys?.includes(k),
+                    );
+                    if (isHighlightedByKey) return styles.tutorialHighlight;
+                    // If tutorial has restricted actions and this isn't one, dim it
+                    if (state.tutorialProgress?.mode === "guided") {
+                      const step = getCurrentStep(state);
+                      if (step && step.allowedActions !== "all") {
+                        const allowed = step.allowedActions as string[];
+                        if (!allowed.includes(actionType)) return styles.tutorialDimmed;
+                      }
+                    }
+                    return "";
+                  }
+
+                  function blockedClass(actionType: string): string {
+                    if (!blockedRecent) return "";
+                    if (tutorial?.blockedAction === actionType) return styles.tutorialBlocked;
+                    return "";
+                  }
+
+                  return (
+                    <>
+                      <button type="button" className={`${btnClass("PING", ["space"])} ${blockedClass("PING")}`} onClick={() => onAction({ type: "PING" })} disabled={state.player.passiveSonar}>Ping</button>
+                      <button type="button" className={`${btnClass("LOCK_TARGET", ["l"])} ${blockedClass("LOCK_TARGET")}`} onClick={() => onAction({ type: "LOCK_TARGET" })}>Lock</button>
+                      <button type="button" className={`${btnClass("FIRE", ["f"])} ${blockedClass("FIRE")}`} onClick={() => onAction({ type: "FIRE" })} data-locking={fireLocking || undefined} data-locked={fireLocked || undefined}>{fireLabel}</button>
+                      <button type="button" className={`${btnClass("QUIET", ["q"])} ${blockedClass("QUIET")}`} onClick={() => onAction({ type: "QUIET" })}>Quiet</button>
+                      <button type="button" className={`${btnClass("KNUCKLE_TURN")} ${blockedClass("KNUCKLE_TURN")}`} onClick={() => onAction({ type: "KNUCKLE_TURN" })}>Knuckle</button>
+                      <button
+                        type="button"
+                        onClick={() => onAction({ type: "TOGGLE_PASSIVE_SONAR" })}
+                        className={`${state.player.passiveSonar ? styles.activeToggle : ""} ${btnClass("TOGGLE_PASSIVE_SONAR")} ${blockedClass("TOGGLE_PASSIVE_SONAR")}`}
+                      >
+                        Passive
+                      </button>
+                      <button type="button" className={styles.gearBtn} onClick={onOpenSettings} title="Settings">
+                        &#9881;
+                      </button>
+                    </>
+                  );
+                })()}
               </div>
             </div>
             <SuggestionBar suggestions={suggestions} onCommand={runTerminalCommand} />
@@ -1633,7 +1683,7 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
         {/* 3-column dashboard: depth | sensor | ops */}
         <div className={styles.mainGrid}>
           <DepthGauge depth={state.player.depth} />
-          <SensorPanel state={state} targetDetails={targetDetails} corruption={corruption} showMap={showMap} onToggleMap={() => setShowMap((v) => !v)} intensity={envIntensity} />
+          <SensorPanel state={state} targetDetails={targetDetails} corruption={corruption} showMap={showMap} onToggleMap={() => setShowMap((v) => !v)} intensity={envIntensity} tutorialWaypoint={state.tutorialProgress ? getCurrentStep(state)?.waypointTarget ?? null : null} />
           <OpsPanel
             state={state}
             onAction={handleAction}
@@ -1653,6 +1703,23 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
             zoneName={isCampaign && campaignState.run?.currentZoneId
               ? getZoneTemplate(campaignState.run.currentZoneId).name
               : undefined}
+            tutorial={state.tutorialProgress ? (() => {
+              const step = getCurrentStep(state);
+              const ghost = getGhostText(state);
+              return {
+                instruction: step?.instruction ?? "",
+                detail: step?.detail ?? [],
+                highlightKeys: step?.highlightKeys,
+                highlightGauge: step?.highlightGauge,
+                totalSteps: GUIDED_STEPS.length,
+                isStepComplete: state.tutorialProgress!.stepCompletedTick !== null,
+                ghostText: ghost ?? undefined,
+                blockedAction: state.tutorialProgress!.blockedAction ?? null,
+                blockedAtTick: state.tutorialProgress!.blockedAtTick ?? 0,
+                celebratingSection: state.tutorialProgress!.celebratingSection ?? null,
+                waypointTarget: step?.waypointTarget,
+              };
+            })() : undefined}
           />
         </div>
       </div>

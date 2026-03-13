@@ -720,11 +720,21 @@ export interface TutorialStep {
   detail: string[];
   highlightKeys?: string[];
   highlightGauge?: string;
+  /** Ghost text to show in the terminal input placeholder during this step */
+  ghostText?: string | ((state: GameState) => string);
+  /** Section this step belongs to (for milestone celebrations) */
+  section?: TutorialSection;
+  /** Escalating help messages when stuck (shown at 40/70/100+ stuck ticks) */
+  stuckHelp?: string[];
   allowedActions: Array<GameAction["type"]> | "all";
   completionCondition: (state: GameState) => boolean;
   autoAdvanceDelay?: number;
   minTick?: number;
+  /** Waypoint target for radar marker: "nearest-contact" | "extraction" */
+  waypointTarget?: "nearest-contact" | "extraction";
 }
+
+export type TutorialSection = "orientation" | "movement" | "combat" | "stealth" | "terminal" | "crew" | "evasion" | "extraction";
 
 export interface TutorialNudge {
   id: string;
@@ -732,6 +742,8 @@ export interface TutorialNudge {
   tickThreshold: number;
   condition: (state: GameState) => boolean;
   message: string[];
+  /** Escalation messages (shown at 2nd and 3rd repeat) */
+  escalation?: string[][];
   priority: number;
 }
 
@@ -743,6 +755,18 @@ export interface TutorialProgress {
   completedStepIds: string[];
   stuckTicks: number;
   lastActionTick: number;
+  /** Last blocked action type (for visual feedback) */
+  blockedAction?: string | null;
+  blockedAtTick?: number;
+  /** Completed tutorial sections for milestone celebrations */
+  completedSections?: TutorialSection[];
+  /** Currently celebrating section (set for a few ticks) */
+  celebratingSection?: TutorialSection | null;
+  celebrationTick?: number;
+  /** Skills the player has demonstrated (for debrief checklist) */
+  demonstratedSkills?: Record<string, boolean>;
+  /** Nudge escalation counters: nudgeId → number of times condition was met */
+  nudgeEscalation?: Record<string, number>;
 }
 
 export interface LoadoutMods {
@@ -958,6 +982,8 @@ export interface DebriefResult {
   successNotes: string[];
   /** Aggregated incident counts for debrief display */
   incidentSummary: { category: string; count: number }[];
+  /** Tutorial skills checklist (only present for tutorial zones) */
+  skillsChecklist?: { skill: string; demonstrated: boolean }[];
 }
 
 export type CampaignAction =

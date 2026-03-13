@@ -9,6 +9,11 @@ import {
   checkSupervisedNudges,
   createGuidedProgress,
   createSupervisedProgress,
+  getGhostText,
+  trackDemonstratedSkills,
+  buildSkillsChecklist,
+  TUTORIAL_SKILLS,
+  SECTION_LABELS,
 } from "./tutorial-steps";
 import { createInitialState } from "./engine";
 import type { GameState } from "./types";
@@ -192,15 +197,15 @@ describe("advanceTutorialProgress - guided", () => {
     expect(state.tutorialProgress!.stuckTicks).toBe(1);
   });
 
-  it("repeats instruction every 30 stuck ticks", () => {
-    const state = makeGuidedState(1); // turn step
+  it("shows escalating stuck help at threshold ticks", () => {
+    const state = makeGuidedState(1); // turn step (has stuckHelp)
     state.tick = 10;
-    state.tutorialProgress!.stuckTicks = 29;
+    state.tutorialProgress!.stuckTicks = 39;
     const transcriptLen = state.transcript.length;
     advanceTutorialProgress(state);
-    // stuckTicks becomes 30, should add a reminder
+    // stuckTicks becomes 40, should add first stuckHelp message
     const newEntries = state.transcript.slice(transcriptLen);
-    expect(newEntries.some((e) => e.text.includes("Turn your submarine"))).toBe(true);
+    expect(newEntries.some((e) => e.text.includes("Press the A key"))).toBe(true);
   });
 
   it("does not advance past final step", () => {
@@ -236,7 +241,7 @@ describe("advanceTutorialProgress - guided", () => {
 describe("advanceTutorialProgress - supervised", () => {
   it("fires nudge when condition met", () => {
     const state = makeSupervisedState();
-    state.tick = 25;
+    state.tick = 24; // must be divisible by 4
     // No pings issued, tick >= 20 → nudge-ping should fire
     const transcriptLen = state.transcript.length;
     advanceTutorialProgress(state);
@@ -247,7 +252,7 @@ describe("advanceTutorialProgress - supervised", () => {
 
   it("does not re-fire nudge with existing session flag", () => {
     const state = makeSupervisedState();
-    state.tick = 25;
+    state.tick = 24; // must be divisible by 4
     state.sessionFlags["nudge:ping"] = true;
     const transcriptLen = state.transcript.length;
     advanceTutorialProgress(state);
@@ -298,5 +303,271 @@ describe("checkSupervisedNudges", () => {
     // Multiple conditions met
     const result = checkSupervisedNudges(state);
     expect(result.flags.length).toBe(1);
+  });
+});
+
+// ─── Ghost text ──────────────────────────────────────────────────────────────
+
+describe("getGhostText", () => {
+  it("returns null when not in guided mode", () => {
+    const state = createInitialState(42);
+    expect(getGhostText(state)).toBe(null);
+  });
+
+  it("returns null for steps without ghostText", () => {
+    const state = makeGuidedState(0); // welcome step — no ghost text
+    expect(getGhostText(state)).toBe(null);
+  });
+
+  it("returns static ghost text for terminal-status step", () => {
+    const statusIdx = GUIDED_STEPS.findIndex((s) => s.id === "terminal-status");
+    const state = makeGuidedState(statusIdx);
+    expect(getGhostText(state)).toBe("status");
+  });
+
+  it("returns static ghost text for terminal-crew step", () => {
+    const crewIdx = GUIDED_STEPS.findIndex((s) => s.id === "terminal-crew");
+    const state = makeGuidedState(crewIdx);
+    expect(getGhostText(state)).toBe("crew");
+  });
+
+  it("returns dynamic ghost text with crew name for assign step", () => {
+    const assignIdx = GUIDED_STEPS.findIndex((s) => s.id === "crew-assign");
+    const state = makeGuidedState(assignIdx);
+    // Add a crew member
+    state.crewRoster.members.push({
+      id: "c1",
+      name: "Sarah Chen",
+      role: "sonar",
+      trait: "steady",
+      skill: 60,
+      fatigue: 0,
+      morale: 80,
+      injury: 0,
+      corruptionExposure: 0,
+      corruptionThreshold: 60,
+      station: null,
+      alive: true,
+      ticksSinceRest: 0,
+      ticksInSickbay: 0,
+      history: { scars: [], commendations: [], deadComrades: [], zonesServed: 0 },
+    });
+    const ghost = getGhostText(state);
+    expect(ghost).toBe("assign Sarah sonar");
+  });
+});
+
+// ─── Sections and milestones ────────────────────────────────────────────────
+
+describe("tutorial sections", () => {
+  it("all steps have a section assigned", () => {
+    for (const step of GUIDED_STEPS) {
+      expect(step.section).toBeDefined();
+      expect(SECTION_LABELS[step.section!]).toBeDefined();
+    }
+  });
+
+  it("section transition triggers celebration", () => {
+    // Find the last "movement" step and advance past it
+    const movementSteps = GUIDED_STEPS.filter((s) => s.section === "movement");
+    const lastMovementStep = movementSteps[movementSteps.length - 1];
+    const lastMovementIdx = GUIDED_STEPS.indexOf(lastMovementStep);
+
+    const state = makeGuidedState(lastMovementIdx);
+    state.tick = 10;
+    // For speed-silent step: completion condition is speed === "silent"
+    state.player.speed = "silent";
+
+    advanceTutorialProgress(state);
+
+    // speed-silent has no autoAdvanceDelay, so it should advance immediately
+    // After advancing, completedSections should include "movement"
+    expect(state.tutorialProgress!.completedSections).toContain("movement");
+    expect(state.tutorialProgress!.celebratingSection).toBe("movement");
+    // Transcript should have the milestone announcement
+    expect(state.transcript.some((e) => e.text.includes("MOVEMENT TRAINING COMPLETE"))).toBe(true);
+  });
+
+  it("celebration clears after 8 ticks", () => {
+    const state = makeGuidedState(0);
+    state.tutorialProgress!.celebratingSection = "orientation";
+    state.tutorialProgress!.celebrationTick = 5;
+    state.tick = 14; // 14 - 5 = 9 >= 8
+
+    advanceTutorialProgress(state);
+    expect(state.tutorialProgress!.celebratingSection).toBe(null);
+  });
+});
+
+// ─── Adaptive stuck assistance ──────────────────────────────────────────────
+
+describe("adaptive stuck assistance", () => {
+  it("shows first stuckHelp at 40 ticks", () => {
+    const turnIdx = GUIDED_STEPS.findIndex((s) => s.id === "turn");
+    const state = makeGuidedState(turnIdx);
+    state.tick = 50;
+    state.tutorialProgress!.stuckTicks = 39; // will become 40
+
+    const transcriptLen = state.transcript.length;
+    advanceTutorialProgress(state);
+    const newEntries = state.transcript.slice(transcriptLen);
+    expect(newEntries.some((e) => e.text.includes("Press the A key"))).toBe(true);
+  });
+
+  it("shows second stuckHelp at 70 ticks", () => {
+    const turnIdx = GUIDED_STEPS.findIndex((s) => s.id === "turn");
+    const state = makeGuidedState(turnIdx);
+    state.tick = 80;
+    state.tutorialProgress!.stuckTicks = 69; // will become 70
+
+    const transcriptLen = state.transcript.length;
+    advanceTutorialProgress(state);
+    const newEntries = state.transcript.slice(transcriptLen);
+    expect(newEntries.some((e) => e.text.includes("Look at your keyboard"))).toBe(true);
+  });
+
+  it("shows third stuckHelp at 100 ticks", () => {
+    const turnIdx = GUIDED_STEPS.findIndex((s) => s.id === "turn");
+    const state = makeGuidedState(turnIdx);
+    state.tick = 110;
+    state.tutorialProgress!.stuckTicks = 99; // will become 100
+
+    const transcriptLen = state.transcript.length;
+    advanceTutorialProgress(state);
+    const newEntries = state.transcript.slice(transcriptLen);
+    expect(newEntries.some((e) => e.text.includes("Just tap the A or D key"))).toBe(true);
+  });
+
+  it("does not fire stuckHelp between thresholds", () => {
+    const turnIdx = GUIDED_STEPS.findIndex((s) => s.id === "turn");
+    const state = makeGuidedState(turnIdx);
+    state.tick = 60;
+    state.tutorialProgress!.stuckTicks = 49; // will become 50 — not a threshold
+
+    const transcriptLen = state.transcript.length;
+    advanceTutorialProgress(state);
+    const newEntries = state.transcript.slice(transcriptLen);
+    // No stuckHelp entries (50 is not 40, 70, or 100)
+    expect(newEntries.filter((e) => e.text.includes("ORPHEUS:")).length).toBe(0);
+  });
+});
+
+// ─── Skills tracking ────────────────────────────────────────────────────────
+
+describe("skills tracking", () => {
+  it("tracks ping skill", () => {
+    const state = makeGuidedState(0);
+    state.behaviorProfile.pingsIssued = 1;
+    trackDemonstratedSkills(state);
+    expect(state.tutorialProgress!.demonstratedSkills!["ping"]).toBe(true);
+  });
+
+  it("tracks speed-change skill", () => {
+    const state = makeGuidedState(0);
+    state.behaviorProfile.ticksAtFlank = 5;
+    trackDemonstratedSkills(state);
+    expect(state.tutorialProgress!.demonstratedSkills!["speed-change"]).toBe(true);
+  });
+
+  it("tracks terminal skill via session flag", () => {
+    const state = makeGuidedState(0);
+    state.sessionFlags["tutorial:usedTerminal"] = true;
+    trackDemonstratedSkills(state);
+    expect(state.tutorialProgress!.demonstratedSkills!["terminal"]).toBe(true);
+  });
+
+  it("builds complete checklist", () => {
+    const state = makeGuidedState(0);
+    state.behaviorProfile.pingsIssued = 1;
+    state.behaviorProfile.torpedoesFired = 1;
+    trackDemonstratedSkills(state);
+    const checklist = buildSkillsChecklist(state);
+    expect(checklist.length).toBe(TUTORIAL_SKILLS.length);
+    expect(checklist.find((c) => c.skill === "Sonar Ping")?.demonstrated).toBe(true);
+    expect(checklist.find((c) => c.skill === "Torpedo Fire")?.demonstrated).toBe(true);
+    expect(checklist.find((c) => c.skill === "Quiet Running")?.demonstrated).toBe(false);
+  });
+});
+
+// ─── Graduated nudge escalation ─────────────────────────────────────────────
+
+describe("graduated nudge escalation", () => {
+  it("fires initial nudge on first occurrence", () => {
+    const state = makeSupervisedState();
+    state.tick = 24; // divisible by 4
+    // ping nudge condition: pingsIssued === 0 && tick >= 20
+    const transcriptLen = state.transcript.length;
+    advanceTutorialProgress(state);
+    const newEntries = state.transcript.slice(transcriptLen);
+    expect(newEntries.some((e) => e.text.includes("sonar ping"))).toBe(true);
+    expect(state.tutorialProgress!.nudgeEscalation!["nudge-ping"]).toBe(1);
+  });
+
+  it("fires escalation after initial nudge and delay", () => {
+    const state = makeSupervisedState();
+    state.tick = 24;
+    // Fire initial nudge
+    advanceTutorialProgress(state);
+    expect(state.sessionFlags["nudge:ping"]).toBe(true);
+
+    // Advance 25+ ticks, condition still met
+    state.tick = 52; // 24 + 28, divisible by 4
+    const transcriptLen = state.transcript.length;
+    advanceTutorialProgress(state);
+    const newEntries = state.transcript.slice(transcriptLen);
+    // Should fire escalation message
+    expect(newEntries.some((e) => e.text.includes("still haven't pinged"))).toBe(true);
+    expect(state.tutorialProgress!.nudgeEscalation!["nudge-ping"]).toBe(2);
+  });
+
+  it("does not escalate before 25-tick delay", () => {
+    const state = makeSupervisedState();
+    state.tick = 24;
+    advanceTutorialProgress(state);
+
+    // Only 10 ticks later
+    state.tick = 36; // divisible by 4
+    const transcriptLen = state.transcript.length;
+    advanceTutorialProgress(state);
+    const newEntries = state.transcript.slice(transcriptLen);
+    // Should NOT escalate yet (only 12 ticks since initial, need 25)
+    expect(newEntries.filter((e) => e.text.includes("still haven't pinged")).length).toBe(0);
+  });
+});
+
+// ─── Step metadata ──────────────────────────────────────────────────────────
+
+describe("step waypoint targets", () => {
+  it("approach step has nearest-contact waypoint", () => {
+    const approachStep = GUIDED_STEPS.find((s) => s.id === "approach");
+    expect(approachStep?.waypointTarget).toBe("nearest-contact");
+  });
+
+  it("extraction step has extraction waypoint", () => {
+    const extractionStep = GUIDED_STEPS.find((s) => s.id === "extraction");
+    expect(extractionStep?.waypointTarget).toBe("extraction");
+  });
+
+  it("most steps have no waypoint", () => {
+    const withWaypoint = GUIDED_STEPS.filter((s) => s.waypointTarget);
+    expect(withWaypoint.length).toBe(2);
+  });
+});
+
+describe("step stuckHelp", () => {
+  it("movement and combat steps have stuckHelp", () => {
+    const stepsWithHelp = GUIDED_STEPS.filter((s) => s.stuckHelp && s.stuckHelp.length > 0);
+    expect(stepsWithHelp.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it("stuckHelp arrays are non-empty strings", () => {
+    for (const step of GUIDED_STEPS) {
+      if (step.stuckHelp) {
+        for (const help of step.stuckHelp) {
+          expect(typeof help).toBe("string");
+          expect(help.length).toBeGreaterThan(0);
+        }
+      }
+    }
   });
 });

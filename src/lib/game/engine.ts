@@ -4163,6 +4163,9 @@ function reduceGameAction(state: GameState, action: GameAction): GameState {
   if (next.tutorialProgress?.mode === "guided" && action.type !== "TICK") {
     const step = getCurrentStep(next);
     if (step && !isActionAllowed(step, action.type)) {
+      // Record the blocked action for visual feedback
+      next.tutorialProgress.blockedAction = action.type;
+      next.tutorialProgress.blockedAtTick = next.tick;
       pushEntry(next, "terminal", "info", `ORPHEUS: ${step.instruction}`);
       return next;
     }

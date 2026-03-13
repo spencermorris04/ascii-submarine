@@ -2,13 +2,31 @@
 
 import { useEffect, useRef, useState } from "react";
 import styles from "./TutorialOverlay.module.css";
-import type { TutorialProgress } from "@/lib/game/types";
+import type { TutorialProgress, TutorialSection } from "@/lib/game/types";
+import { SECTION_LABELS } from "@/lib/game/tutorial-steps";
 
 // ─── Key name mapping for display ─────────────────────────────────────────────
 
 const KEY_DISPLAY: Record<string, string> = {
   " ": "SPACE",
   SPACE: "SPACE",
+  space: "SPACE",
+};
+
+// ─── Action name mapping for blocked feedback ────────────────────────────────
+
+const ACTION_LABELS: Record<string, string> = {
+  PING: "Ping",
+  LOCK_TARGET: "Lock",
+  FIRE: "Fire",
+  QUIET: "Quiet",
+  SET_SPEED: "Speed",
+  TURN: "Turn",
+  KNUCKLE_TURN: "Knuckle",
+  TOGGLE_PASSIVE_SONAR: "Passive",
+  CHANGE_DEPTH: "Depth",
+  DEPLOY_DECOY: "Decoy",
+  TERMINAL_INPUT: "Terminal",
 };
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -21,6 +39,9 @@ interface TutorialOverlayProps {
   highlightGauge?: string;
   totalSteps: number;
   isStepComplete: boolean;
+  blockedAction?: string | null;
+  blockedAtTick?: number;
+  celebratingSection?: string | null;
 }
 
 // ─── Toast state for supervised mode ──────────────────────────────────────────
@@ -41,10 +62,29 @@ export function TutorialOverlay({
   highlightKeys,
   totalSteps,
   isStepComplete,
+  blockedAction,
+  blockedAtTick,
+  celebratingSection,
 }: TutorialOverlayProps) {
   // ── Supervised mode toast management ──
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const prevNudgeTickRef = useRef(tutorialProgress.nudgeTick);
+
+  // ── Blocked action feedback ──
+  const [blockedLabel, setBlockedLabel] = useState<string | null>(null);
+  const prevBlockedTickRef = useRef(blockedAtTick ?? 0);
+
+  // Show blocked action feedback when a new block occurs
+  useEffect(() => {
+    if (!blockedAction || blockedAtTick === prevBlockedTickRef.current) return;
+    prevBlockedTickRef.current = blockedAtTick ?? 0;
+
+    const label = ACTION_LABELS[blockedAction] ?? blockedAction;
+    setBlockedLabel(label);
+
+    const timer = setTimeout(() => setBlockedLabel(null), 1200);
+    return () => clearTimeout(timer);
+  }, [blockedAction, blockedAtTick]);
 
   // When nudgeTick changes in supervised mode, add a toast
   useEffect(() => {
@@ -61,13 +101,11 @@ export function TutorialOverlay({
     };
 
     setToasts((prev) => {
-      // Keep max 2 toasts
       const next = [...prev, newToast];
       if (next.length > 2) return next.slice(-2);
       return next;
     });
 
-    // Auto-remove after 6 seconds
     const timer = setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 6000);
@@ -75,9 +113,23 @@ export function TutorialOverlay({
     return () => clearTimeout(timer);
   }, [tutorialProgress.nudgeTick, tutorialProgress.mode, currentInstruction, currentDetail]);
 
+  // ── Celebration banner ──
+  const [showCelebration, setShowCelebration] = useState<string | null>(null);
+  const prevCelebrationRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!celebratingSection || celebratingSection === prevCelebrationRef.current) return;
+    prevCelebrationRef.current = celebratingSection;
+
+    const label = SECTION_LABELS[celebratingSection as TutorialSection] ?? celebratingSection;
+    setShowCelebration(label);
+
+    const timer = setTimeout(() => setShowCelebration(null), 2500);
+    return () => clearTimeout(timer);
+  }, [celebratingSection]);
+
   // ── Guided mode ──
   if (tutorialProgress.mode === "guided") {
-    // Defensive: don't render if no instruction available
     if (!currentInstruction) return null;
 
     const progressPct = totalSteps > 0
@@ -86,6 +138,15 @@ export function TutorialOverlay({
 
     return (
       <div className={styles.guidedPanel}>
+        {/* Celebration banner */}
+        {showCelebration && (
+          <div className={styles.celebrationBanner} key={showCelebration}>
+            <div className={styles.celebrationText}>
+              {showCelebration} TRAINING COMPLETE
+            </div>
+          </div>
+        )}
+
         {/* Progress bar */}
         <div className={styles.progressBar}>
           <div
@@ -123,6 +184,19 @@ export function TutorialOverlay({
                 {KEY_DISPLAY[key] ?? key.toUpperCase()}
               </span>
             ))}
+          </div>
+        )}
+
+        {/* Blocked action feedback */}
+        {blockedLabel && (
+          <div className={styles.blockedFeedback} key={`blocked-${blockedAtTick}`}>
+            <span className={styles.blockedX}>&#10007;</span>
+            {blockedLabel} not available yet
+            {highlightKeys && highlightKeys.length > 0 && (
+              <span className={styles.blockedHint}>
+                — try {highlightKeys.map((k) => KEY_DISPLAY[k] ?? k.toUpperCase()).join(" or ")}
+              </span>
+            )}
           </div>
         )}
 

@@ -1,4 +1,5 @@
 import type { DebriefResult, GameState, MissionFamily, ZoneTemplate } from "../types";
+import { buildSkillsChecklist } from "../tutorial-steps";
 
 // ─── Default narrative for endings without zone-specific text ────────────────
 
@@ -295,5 +296,6 @@ export function calculateDebrief(state: GameState, zone: ZoneTemplate): DebriefR
     coachingLines: generateCoaching(state, zone, family),
     successNotes: generateSuccessNotes(state, zone, family),
     incidentSummary: computeIncidentSummary(state),
+    skillsChecklist: state.tutorialProgress ? buildSkillsChecklist(state) : undefined,
   };
 }

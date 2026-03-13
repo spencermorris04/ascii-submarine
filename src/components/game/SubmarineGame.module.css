@@ -2247,6 +2247,17 @@
   75% { transform: translateX(3px); }
 }
 
+.terminalGhostText::placeholder {
+  color: rgba(0, 255, 65, 0.4);
+  animation: ghostTextPulse 2s ease-in-out infinite;
+  letter-spacing: 0.08em;
+}
+
+@keyframes ghostTextPulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 0.65; }
+}
+
 /* ─── Reduced motion ──────────────────────────────────────────────────────── */
 
 .watchSummary {

@@ -4,9 +4,11 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import type { Contact, GameState } from "@/lib/game/types";
 import {
   getContactSnapshot,
+  getLockStage,
   PING_RANGE,
   TORPEDO_RANGE,
 } from "@/lib/game/engine";
+import type { LockStage } from "@/lib/game/types";
 import { terrainSDF3D } from "@/lib/game/terrain";
 
 // ─── Constants ──────────────────────────────────────────────────────────────────
@@ -42,6 +44,19 @@ const COL_DC_OUTER = "rgba(255, 180, 80, 0.4)";
 const COL_RANGE_RING = "rgba(255, 220, 80, 0.12)";
 const COL_LOCK_GAIN = "rgba(80, 255, 120, 0.7)";
 const COL_LOCK_LOSE = "rgba(255, 80, 60, 0.7)";
+const COL_TICK = "rgba(0, 255, 60, 0.18)";
+const COL_TICK_MAJOR = "rgba(0, 255, 60, 0.3)";
+const COL_AXIS = "rgba(0, 255, 60, 0.06)";
+const COL_HUD = "rgba(92, 255, 192, 0.55)";
+const COL_HUD_DIM = "rgba(92, 255, 192, 0.3)";
+const COL_GUIDANCE = "rgba(255, 220, 80, 0.7)";
+const COL_GUIDANCE_DIM = "rgba(255, 220, 80, 0.35)";
+const COL_PROMPT = "rgba(255, 255, 200, 0.85)";
+const COL_LOCK_BEARING = "rgba(80, 200, 255, 0.7)";
+const COL_LOCK_RANGE = "rgba(255, 200, 80, 0.7)";
+const COL_LOCK_DEPTH = "rgba(80, 255, 120, 0.7)";
+const COL_LOCK_SIG = "rgba(200, 140, 255, 0.7)";
+const COL_HIGHLIGHT_PULSE = "rgba(255, 220, 80, 0.4)";
 
 // ─── Grid snapping ──────────────────────────────────────────────────────────────
 
@@ -295,9 +310,11 @@ interface RadarCanvasProps {
   width: number;
   height: number;
   corruption: number;
+  /** Tutorial waypoint: "nearest-contact" | "extraction" */
+  tutorialWaypoint?: "nearest-contact" | "extraction" | null;
 }
 
-export function RadarCanvas({ state, width, height, corruption }: RadarCanvasProps) {
+export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint }: RadarCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafIdRef = useRef<number>(0);
   const lastTickRef = useRef<number>(-1);
@@ -362,13 +379,33 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
       // ── Layer 1: Terrain ──────────────────────────────────────────────────
       renderTerrain(ctx, state, w, h, cxPx, cyPx, displayR, worldScale, headingRad);
 
+      // ── Layer 1b: Subtle axis cross-hair lines ─────────────────────────
+      ctx.strokeStyle = COL_AXIS;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 8]);
+      ctx.beginPath();
+      ctx.moveTo(cxPx, cyPx - displayR);
+      ctx.lineTo(cxPx, cyPx + displayR);
+      ctx.moveTo(cxPx - displayR, cyPx);
+      ctx.lineTo(cxPx + displayR, cyPx);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
       // ── Layer 2: Range rings (dashed segments, not smooth arcs) ──────────
       ctx.lineWidth = 1;
       const ringFracs = [0.33, 0.66, 1.0];
+      const ringLabels = ["30", "60", "MAX"];
       for (let i = 0; i < ringFracs.length; i++) {
         const r = snap(ringFracs[i] * displayR);
         ctx.strokeStyle = i === 2 ? COL_RING_OUTER : COL_RING;
         drawDashedRing(ctx, cxPx, cyPx, r, 36, 0.6);
+        // Range scale label (right side of ring)
+        ctx.save();
+        ctx.font = "bold 7px monospace";
+        ctx.textAlign = "left";
+        ctx.fillStyle = COL_HUD_DIM;
+        ctx.fillText(ringLabels[i], cxPx + r + 3, cyPx - 2);
+        ctx.restore();
       }
 
       // ── Layer 3: Sweep line (tick-locked, no free-running interpolation) ─
@@ -499,38 +536,120 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
       ctx.moveTo(cxPx, cyPx + 2); ctx.lineTo(cxPx, cyPx + 6);
       ctx.stroke();
 
+      // ── Layer 7b: Guidance overlay ──────────────────────────────────────
+      renderGuidanceOverlay(ctx, state, cxPx, cyPx, displayR, worldScale);
+
       ctx.restore(); // un-clip
 
-      // ── Layer 8: Bearing labels ───────────────────────────────────────────
-      const labels: [number, string][] = [
-        [0, "FWD"], [90, "STB"], [180, "AFT"], [270, "PRT"],
+      // ── Layer 8: Compass tick marks ─────────────────────────────────────
+      for (let deg = 0; deg < 360; deg += 5) {
+        const rad = ((deg - 90) * Math.PI) / 180;
+        const isCardinal = deg % 90 === 0;
+        const isMajor = deg % 30 === 0;
+        const isMinor = deg % 10 === 0;
+        const innerFrac = isCardinal ? 0.88 : isMajor ? 0.92 : isMinor ? 0.94 : 0.96;
+        ctx.strokeStyle = isCardinal ? COL_TICK_MAJOR : COL_TICK;
+        ctx.lineWidth = isCardinal ? 2 : 1;
+        ctx.globalAlpha = isMinor || isMajor || isCardinal ? 1 : 0.5;
+        ctx.beginPath();
+        ctx.moveTo(
+          snap(cxPx + Math.cos(rad) * displayR * innerFrac),
+          snap(cyPx + Math.sin(rad) * displayR * innerFrac),
+        );
+        ctx.lineTo(
+          snap(cxPx + Math.cos(rad) * displayR),
+          snap(cyPx + Math.sin(rad) * displayR),
+        );
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // ── Bearing labels (cardinal + intercardinal) ──────────────────────
+      const labels: [number, string, boolean][] = [
+        [0, "FWD", true], [45, "1", false], [90, "STB", true],
+        [135, "3", false], [180, "AFT", true], [225, "5", false],
+        [270, "PRT", true], [315, "7", false],
       ];
-      ctx.font = "bold 9px monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = COL_LABEL;
-      ctx.shadowColor = COL_GLOW;
-      ctx.shadowBlur = 2;
-      for (const [relBrg, label] of labels) {
+      for (const [relBrg, label, major] of labels) {
         const rad = ((relBrg - 90) * Math.PI) / 180;
+        const labelR = displayR + (major ? 16 : 12);
+        ctx.font = major ? "bold 9px monospace" : "bold 7px monospace";
+        ctx.fillStyle = major ? COL_LABEL : COL_HUD_DIM;
+        ctx.shadowColor = COL_GLOW;
+        ctx.shadowBlur = major ? 2 : 0;
         ctx.fillText(
           label,
-          snap(cxPx + Math.cos(rad) * (displayR + 14)),
-          snap(cyPx + Math.sin(rad) * (displayR + 14)),
+          snap(cxPx + Math.cos(rad) * labelR),
+          snap(cyPx + Math.sin(rad) * labelR),
         );
       }
       ctx.shadowBlur = 0;
 
-      // ── Disc border (segmented polygon) ───────────────────────────────────
+      // ── Disc border (double-ring) ──────────────────────────────────────
       ctx.strokeStyle = COL_RING_OUTER;
       ctx.lineWidth = 1;
       drawDashedRing(ctx, cxPx, cyPx, displayR, 48, 0.8);
+      ctx.strokeStyle = "rgba(0, 255, 60, 0.08)";
+      drawDashedRing(ctx, cxPx, cyPx, displayR + 3, 48, 0.6);
 
       // ── Scanline overlay (horizontal lines for CRT feel) ──────────────────
       ctx.fillStyle = "rgba(0, 0, 0, 0.08)";
       for (let y = 0; y < h; y += 3) {
         ctx.fillRect(0, y, w, 1);
       }
+
+      // ── Radial vignette (dark edges for CRT curvature feel) ────────────
+      const vigGrad = ctx.createRadialGradient(cxPx, cyPx, displayR * 0.5, cxPx, cyPx, displayR * 1.15);
+      vigGrad.addColorStop(0, "rgba(0,0,0,0)");
+      vigGrad.addColorStop(0.7, "rgba(0,0,0,0)");
+      vigGrad.addColorStop(1, "rgba(0,0,0,0.35)");
+      ctx.fillStyle = vigGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // ── HUD readouts (corners) ─────────────────────────────────────────
+      const hdg = Math.round(state.player.heading);
+      const spd = state.player.speed;
+      const dep = state.player.depth.toUpperCase();
+      const spdLabel = spd === "silent" ? "SILENT" : spd === "standard" ? "STANDARD" : "FLANK";
+
+      ctx.save();
+      ctx.font = "bold 8px monospace";
+      ctx.textBaseline = "top";
+
+      // Top-left: heading
+      ctx.textAlign = "left";
+      ctx.fillStyle = COL_HUD_DIM;
+      ctx.fillText("HDG", 6, 6);
+      ctx.fillStyle = COL_HUD;
+      ctx.shadowColor = COL_GLOW;
+      ctx.shadowBlur = 2;
+      ctx.fillText(String(hdg).padStart(3, "0") + "\u00B0", 6, 15);
+      ctx.shadowBlur = 0;
+
+      // Top-right: depth
+      ctx.textAlign = "right";
+      ctx.fillStyle = COL_HUD_DIM;
+      ctx.fillText("DEP", w - 6, 6);
+      ctx.fillStyle = COL_HUD;
+      ctx.shadowColor = COL_GLOW;
+      ctx.shadowBlur = 2;
+      ctx.fillText(dep, w - 6, 15);
+      ctx.shadowBlur = 0;
+
+      // Bottom-left: speed
+      ctx.textAlign = "left";
+      ctx.textBaseline = "bottom";
+      ctx.fillStyle = COL_HUD_DIM;
+      ctx.fillText("SPD", 6, h - 14);
+      ctx.fillStyle = COL_HUD;
+      ctx.shadowColor = COL_GLOW;
+      ctx.shadowBlur = 2;
+      ctx.fillText(spdLabel, 6, h - 5);
+      ctx.shadowBlur = 0;
+
+      ctx.restore();
 
       // ── Layer 9: Corruption ───────────────────────────────────────────────
       if (corruption > 15) {
@@ -1031,8 +1150,8 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
     ) {
       const tType = st.loadoutMods.torpedoType;
       const threshold = tType === "guided" ? 74 : 88;
-      const locked = lockProgress >= threshold;
-      const fireReady = lockProgress >= threshold;
+      const stage = getLockStage(st);
+      const fireReady = stage === "fire-ready";
       const col = fireReady ? COL_TARGET_LOCK : COL_TARGET_TRACK;
       const size = fireReady ? 18 : 16;
       const blink = fireReady ? (tick % 4 < 2 ? 1 : 0.3) : 1;
@@ -1042,8 +1161,12 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
       const target = st.contacts.find((c) => c.id === st.targetId);
       let lockGaining = true;
       const lockProblems: string[] = [];
+      let relBrg = 0;
+      let dist = 0;
       if (target) {
         const snap2 = getContactSnapshot(st, target);
+        relBrg = snap2.relativeBearing;
+        dist = snap2.distance;
         const aligned = Math.abs(snap2.relativeBearing) <= 18;
         const outOfRange = snap2.distance > TORPEDO_RANGE;
         const lowBatt = st.player.battery < 45;
@@ -1055,13 +1178,57 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
       }
 
       ctx.save();
+
+      // ── Lock axis arcs (4 quadrants: bearing/range/depth/signature) ──────
+      if (!fireReady && lockProgress > 0) {
+        const arcR = snap(size + 6);
+        const lock = st.lockSolution;
+        const axes: [number, number, string, string][] = [
+          [lock.bearing / 100, -Math.PI * 0.5, COL_LOCK_BEARING, "BRG"],
+          [lock.range / 100, 0, COL_LOCK_RANGE, "RNG"],
+          [lock.depth / 100, Math.PI * 0.5, COL_LOCK_DEPTH, "DEP"],
+          [lock.signature / 100, Math.PI, COL_LOCK_SIG, "SIG"],
+        ];
+        const quadrantSpan = Math.PI * 0.42; // slightly less than PI/2 for gaps
+
+        for (const [frac, startAngle, axisCol, label] of axes) {
+          const a0 = startAngle - quadrantSpan / 2;
+          const filledSpan = quadrantSpan * frac;
+          // Background arc (dim)
+          ctx.strokeStyle = axisCol.replace(/[\d.]+\)$/, "0.15)");
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(x, y, arcR, a0, a0 + quadrantSpan);
+          ctx.stroke();
+          // Filled arc
+          if (frac > 0.01) {
+            ctx.strokeStyle = axisCol;
+            ctx.lineWidth = 3;
+            ctx.shadowColor = axisCol;
+            ctx.shadowBlur = 4;
+            ctx.beginPath();
+            ctx.arc(x, y, arcR, a0, a0 + filledSpan);
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+          }
+          // Tiny label at arc midpoint
+          const labelAngle = startAngle;
+          const labelR = arcR + 9;
+          ctx.font = "bold 6px monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = frac > 0.5 ? axisCol : axisCol.replace(/[\d.]+\)$/, "0.35)");
+          ctx.fillText(label, x + Math.cos(labelAngle) * labelR, y + Math.sin(labelAngle) * labelR);
+        }
+      }
+
+      // ── Corner brackets ──────────────────────────────────────────────────
       ctx.strokeStyle = col;
       ctx.lineWidth = fireReady ? 2 : 1;
       ctx.globalAlpha = blink;
       ctx.shadowColor = col;
       ctx.shadowBlur = fireReady ? 6 : 3;
 
-      // Four corner brackets (snapped to grid)
       const s = snap(size);
       const bl = snap(bracketLen);
       const corners = [
@@ -1077,32 +1244,52 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
         ctx.lineTo(x + cx2 + dx2, y + cy2 + dy2);
         ctx.stroke();
       }
+      ctx.globalAlpha = 1;
+      ctx.shadowBlur = 0;
 
-      // Lock progress — angular segments with color coding
-      if (!fireReady && lockProgress > 0) {
-        const totalSegs = 12;
-        const filledSegs = Math.ceil((lockProgress / threshold) * totalSegs);
-        const progR = s + 4;
-        ctx.lineWidth = 2;
-        const segCol = lockGaining ? COL_LOCK_GAIN : COL_LOCK_LOSE;
-        ctx.strokeStyle = segCol;
-        ctx.shadowColor = segCol;
+      // ── Turn-to-target arrow (when bearing is off) ───────────────────────
+      if (!fireReady && target && Math.abs(relBrg) > 18 && lockProgress > 0) {
+        const arrowDir = relBrg > 0 ? 1 : -1;
+        const arrowX = x + arrowDir * (s + 22);
+        const arrowY = y;
+        ctx.save();
+        ctx.fillStyle = COL_GUIDANCE;
+        ctx.shadowColor = COL_GUIDANCE;
         ctx.shadowBlur = 4;
-        for (let i = 0; i < filledSegs; i++) {
-          const a0 = -Math.PI / 2 + (i / totalSegs) * Math.PI * 2;
-          const a1 = -Math.PI / 2 + ((i + 0.7) / totalSegs) * Math.PI * 2;
-          ctx.beginPath();
-          ctx.moveTo(snap(x + Math.cos(a0) * progR), snap(y + Math.sin(a0) * progR));
-          ctx.lineTo(snap(x + Math.cos(a1) * progR), snap(y + Math.sin(a1) * progR));
-          ctx.stroke();
-        }
+        ctx.globalAlpha = 0.5 + 0.4 * Math.sin(tick * 0.3);
+        ctx.beginPath();
+        ctx.moveTo(arrowX + arrowDir * 6, arrowY);
+        ctx.lineTo(arrowX - arrowDir * 2, arrowY - 5);
+        ctx.lineTo(arrowX - arrowDir * 2, arrowY + 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.font = "bold 7px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(arrowDir > 0 ? "D\u2192" : "\u2190A", arrowX + arrowDir * 1, arrowY + 14);
+        ctx.restore();
+      }
 
-        // Lock percentage text
+      // ── Range warning (when out of torpedo range) ────────────────────────
+      if (!fireReady && target && dist > TORPEDO_RANGE && lockProgress > 0) {
+        ctx.save();
+        ctx.font = "bold 7px monospace";
+        ctx.textAlign = "center";
+        ctx.fillStyle = COL_LOCK_LOSE;
+        ctx.globalAlpha = 0.6 + 0.3 * Math.sin(tick * 0.25);
+        ctx.fillText(`${Math.round(dist)}u / ${TORPEDO_RANGE}u`, x, y - s - 8);
+        ctx.restore();
+      }
+
+      // ── Lock percentage + status text ────────────────────────────────────
+      if (!fireReady && lockProgress > 0) {
+        const segCol = lockGaining ? COL_LOCK_GAIN : COL_LOCK_LOSE;
         ctx.font = "bold 8px monospace";
         ctx.textAlign = "center";
         ctx.fillStyle = segCol;
+        ctx.shadowColor = segCol;
         ctx.shadowBlur = 2;
         ctx.fillText(`${Math.round(lockProgress)}%`, x, y + s + 14);
+        ctx.shadowBlur = 0;
 
         // Problem indicators below lock %
         if (lockProblems.length > 0) {
@@ -1112,25 +1299,249 @@ export function RadarCanvas({ state, width, height, corruption }: RadarCanvasPro
         }
       }
 
-      // "FIRE" label when ready
-      if (fireReady && !locked) {
-        ctx.font = "bold 8px monospace";
+      // "FIRE [F]" label when ready — large pulsing
+      if (fireReady) {
+        ctx.font = "bold 10px monospace";
         ctx.textAlign = "center";
         ctx.fillStyle = COL_TARGET_LOCK;
         ctx.shadowColor = COL_TARGET_LOCK;
-        ctx.shadowBlur = 4;
-        ctx.fillText("FIRE", x, y + s + 14);
-      }
-      if (locked) {
-        ctx.font = "bold 9px monospace";
-        ctx.textAlign = "center";
-        ctx.fillStyle = COL_TARGET_LOCK;
-        ctx.shadowColor = COL_TARGET_LOCK;
-        ctx.shadowBlur = 6;
-        ctx.fillText("LOCKED", x, y + s + 14);
+        ctx.shadowBlur = 8;
+        ctx.globalAlpha = 0.7 + 0.3 * Math.sin(tick * 0.4);
+        ctx.fillText("\u25cf FIRE [F]", x, y + s + 16);
+        ctx.globalAlpha = 1;
+        ctx.shadowBlur = 0;
       }
 
       ctx.restore();
+    }
+
+    // ── Guidance overlay — action prompts, contact highlights, tutorial ───
+    function renderGuidanceOverlay(
+      ctx: CanvasRenderingContext2D,
+      st: GameState,
+      cxPx: number, cyPx: number,
+      displayR: number, wScale: number,
+    ) {
+      const stage: LockStage = getLockStage(st);
+      const tick = st.tick;
+      const isTutorial = !!st.sessionFlags.tutorialMode;
+
+      // Visible hostile contacts (potential targets)
+      const visibleHostiles = st.contacts
+        .filter((c) => c.alive && c.type !== "obstacle" && c.type !== "decoy")
+        .map((c) => ({ contact: c, snapshot: getContactSnapshot(st, c) }))
+        .filter(({ snapshot }) => snapshot.visible);
+
+      const hasTarget = !!st.targetId;
+      const pulseAlpha = 0.3 + 0.25 * Math.sin(tick * 0.2);
+
+      // ── Pulsing rings on visible contacts when no target selected ────────
+      if (!hasTarget && visibleHostiles.length > 0) {
+        for (const { contact, snapshot } of visibleHostiles) {
+          const plotDist = Math.min(snapshot.distance, PING_RANGE * 0.98);
+          const relBrgRad = ((snapshot.relativeBearing - 90) * Math.PI) / 180;
+          const screenR = plotDist * wScale;
+          const sx = snap(cxPx + Math.cos(relBrgRad) * screenR);
+          const sy = snap(cyPx + Math.sin(relBrgRad) * screenR);
+
+          // Pulsing highlight ring
+          ctx.save();
+          ctx.strokeStyle = COL_HIGHLIGHT_PULSE;
+          ctx.lineWidth = 2;
+          ctx.globalAlpha = pulseAlpha;
+          ctx.shadowColor = COL_GUIDANCE;
+          ctx.shadowBlur = 6;
+          const ringR = 14 + 3 * Math.sin(tick * 0.15);
+          ctx.beginPath();
+          ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+
+          // "TARGET" label on nearest hostile
+          if (contact === visibleHostiles[0].contact) {
+            ctx.save();
+            ctx.font = "bold 7px monospace";
+            ctx.textAlign = "center";
+            ctx.fillStyle = COL_GUIDANCE;
+            ctx.globalAlpha = pulseAlpha + 0.3;
+            ctx.fillText("PRESS L", sx, sy - 20);
+            ctx.restore();
+          }
+        }
+      }
+
+      // ── Action prompt (bottom of radar disc) ─────────────────────────────
+      const promptY = cyPx + displayR - 18;
+      let promptText = "";
+      let promptColor = COL_PROMPT;
+
+      if (st.phase === "extraction") {
+        // Show extraction guidance
+        const extDist = Math.sqrt(
+          (st.player.x - st.objective.extraction.x) ** 2 +
+          (st.player.y - st.objective.extraction.y) ** 2,
+        );
+        promptText = `EXTRACTION: ${Math.round(extDist)}u`;
+        promptColor = COL_LOCK_GAIN;
+      } else if (visibleHostiles.length === 0 && st.behaviorProfile.pingsIssued === 0) {
+        promptText = isTutorial ? "PRESS SPACE TO PING" : "PING TO SCAN [SPACE]";
+      } else if (visibleHostiles.length === 0 && st.recentPing <= 0 && st.pingCooldown <= 0) {
+        promptText = "NO CONTACTS \u2014 PING AGAIN [SPACE]";
+      } else if (visibleHostiles.length > 0 && !hasTarget) {
+        promptText = isTutorial ? "PRESS L TO LOCK TARGET" : "LOCK TARGET [L]";
+      } else if (hasTarget && stage === "tracked" && st.lockProgress < 20) {
+        // Early lock — tell player to align
+        const target2 = st.contacts.find((c) => c.id === st.targetId);
+        if (target2) {
+          const snap3 = getContactSnapshot(st, target2);
+          if (Math.abs(snap3.relativeBearing) > 30) {
+            promptText = isTutorial ? "TURN TOWARD THE TARGET (A/D)" : "ALIGN BEARING [A/D]";
+          } else if (snap3.distance > TORPEDO_RANGE) {
+            promptText = "CLOSE RANGE";
+          } else {
+            promptText = "BUILDING LOCK\u2026";
+          }
+        }
+      } else if (stage === "fire-ready") {
+        promptText = isTutorial ? "FIRE TORPEDO! PRESS F" : "";
+      }
+
+      if (promptText) {
+        ctx.save();
+        ctx.font = "bold 9px monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        // Background pill
+        const tw = ctx.measureText(promptText).width + 12;
+        ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+        ctx.beginPath();
+        const pillR = 6;
+        const px = cxPx - tw / 2;
+        const py = promptY - 8;
+        const pw = tw;
+        const ph = 16;
+        ctx.moveTo(px + pillR, py);
+        ctx.lineTo(px + pw - pillR, py);
+        ctx.quadraticCurveTo(px + pw, py, px + pw, py + pillR);
+        ctx.lineTo(px + pw, py + ph - pillR);
+        ctx.quadraticCurveTo(px + pw, py + ph, px + pw - pillR, py + ph);
+        ctx.lineTo(px + pillR, py + ph);
+        ctx.quadraticCurveTo(px, py + ph, px, py + ph - pillR);
+        ctx.lineTo(px, py + pillR);
+        ctx.quadraticCurveTo(px, py, px + pillR, py);
+        ctx.fill();
+        // Text
+        ctx.fillStyle = promptColor;
+        ctx.shadowColor = promptColor;
+        ctx.shadowBlur = 3;
+        ctx.globalAlpha = 0.7 + 0.3 * Math.sin(tick * 0.25);
+        ctx.fillText(promptText, cxPx, promptY);
+        ctx.restore();
+      }
+
+      // ── Extraction marker bearing arrow ──────────────────────────────────
+      if (st.phase === "extraction") {
+        const edx = st.objective.extraction.x - st.player.x;
+        const edy = st.objective.extraction.y - st.player.y;
+        const extBrg = Math.atan2(edx, -edy) * 180 / Math.PI;
+        const extRel = ((extBrg - st.player.heading + 540) % 360) - 180;
+        const extRad = ((extRel - 90) * Math.PI) / 180;
+        const arrowR = displayR * 0.85;
+        const ax = cxPx + Math.cos(extRad) * arrowR;
+        const ay = cyPx + Math.sin(extRad) * arrowR;
+
+        ctx.save();
+        ctx.fillStyle = COL_LOCK_GAIN;
+        ctx.shadowColor = COL_LOCK_GAIN;
+        ctx.shadowBlur = 6;
+        ctx.globalAlpha = 0.5 + 0.4 * Math.sin(tick * 0.2);
+        ctx.translate(ax, ay);
+        ctx.rotate(extRad + Math.PI / 2);
+        ctx.beginPath();
+        ctx.moveTo(0, -6);
+        ctx.lineTo(-4, 4);
+        ctx.lineTo(4, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.font = "bold 7px monospace";
+        ctx.textAlign = "center";
+        ctx.rotate(-(extRad + Math.PI / 2));
+        ctx.fillText("EXT", 0, 14);
+        ctx.restore();
+      }
+
+      // ── Tutorial waypoint marker ──────────────────────────────────────────
+      if (tutorialWaypoint) {
+        let wpX: number | null = null;
+        let wpY: number | null = null;
+        let wpLabel = "TGT";
+
+        if (tutorialWaypoint === "extraction") {
+          wpX = st.objective.extraction.x;
+          wpY = st.objective.extraction.y;
+          wpLabel = "OBJ";
+        } else if (tutorialWaypoint === "nearest-contact") {
+          const revealed = st.contacts.filter((c) => c.revealedTicks > 0 && c.alive);
+          if (revealed.length > 0) {
+            const nearest = revealed.reduce((best, c) => {
+              const d = Math.hypot(c.x - st.player.x, c.y - st.player.y);
+              return d < best.d ? { c, d } : best;
+            }, { c: revealed[0], d: Infinity });
+            wpX = nearest.c.x;
+            wpY = nearest.c.y;
+            wpLabel = "TGT";
+          }
+        }
+
+        if (wpX !== null && wpY !== null) {
+          const wdx = wpX - st.player.x;
+          const wdy = wpY - st.player.y;
+          const wpDist = Math.hypot(wdx, wdy);
+          const wpBrg = Math.atan2(wdx, -wdy) * 180 / Math.PI;
+          const wpRel = ((wpBrg - st.player.heading + 540) % 360) - 180;
+          const wpRad = ((wpRel - 90) * Math.PI) / 180;
+
+          // Pulsing arrow at edge of radar disc
+          const arrowDist = Math.min(wpDist * wScale, displayR * 0.82);
+          const wpSx = cxPx + Math.cos(wpRad) * arrowDist;
+          const wpSy = cyPx + Math.sin(wpRad) * arrowDist;
+
+          const wpPulse = 0.4 + 0.5 * Math.sin(tick * 0.15);
+          const wpCol = "rgba(255, 220, 80, 1)";
+
+          ctx.save();
+          ctx.globalAlpha = wpPulse;
+          ctx.fillStyle = wpCol;
+          ctx.shadowColor = wpCol;
+          ctx.shadowBlur = 8;
+          ctx.translate(wpSx, wpSy);
+          ctx.rotate(wpRad + Math.PI / 2);
+
+          // Arrow triangle
+          ctx.beginPath();
+          ctx.moveTo(0, -7);
+          ctx.lineTo(-5, 5);
+          ctx.lineTo(5, 5);
+          ctx.closePath();
+          ctx.fill();
+
+          // Pulsing ring
+          ctx.rotate(-(wpRad + Math.PI / 2));
+          ctx.strokeStyle = wpCol;
+          ctx.lineWidth = 1;
+          const ringR = 10 + 3 * Math.sin(tick * 0.2);
+          ctx.beginPath();
+          ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Label
+          ctx.font = "bold 7px monospace";
+          ctx.textAlign = "center";
+          ctx.globalAlpha = 0.8;
+          ctx.fillText(`${wpLabel} ${Math.round(wpDist)}u`, 0, ringR + 10);
+          ctx.restore();
+        }
+      }
     }
 
     // ── Torpedo trail rendering ────────────────────────────────────────────
