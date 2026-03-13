@@ -10,7 +10,106 @@ import { TERRAIN_LANDMARKS } from "../terrain";
 //   4 (zone 7):     Branching, full horror
 //   5 (zone 8):     Linear, boss (The Choir)
 
+// Shared guided-tutorial zone config (reused by training-ops alias)
+const TUTORIAL_GUIDED_ZONE: ZoneTemplate = {
+  id: "tutorial-guided",
+  tier: 0,
+  name: "Basic Training",
+  briefing: [
+    "Welcome aboard, Captain. I am ORPHEUS — your tactical AI.",
+    "This is a guided training exercise. I will walk you through every system on this vessel.",
+    "Follow my instructions carefully. I will unlock controls as you learn each system.",
+    "Your mission: locate and destroy one training target, then reach extraction.",
+  ],
+  enemies: [
+    { type: "submarine", label: "Training Drone", depth: "deep", behavior: "patrol", speed: 0.5, hp: 1, spawnMin: 35, spawnMax: 55 },
+  ],
+  obstacles: [],
+  requiredKills: { subs: 1, boats: 0 },
+  extractionOffset: TERRAIN_LANDMARKS.extractionBay,
+  monsterPresence: "none",
+  corruptionGain: 0,
+  baseSalvage: 40,
+  familyConfig: { family: "patrol-hunt" },
+  debriefNarrative: {
+    "clean-extraction": [
+      "Training exercise complete. All objectives met.",
+      "Solid first deployment, Captain. You've demonstrated basic proficiency.",
+      "Ready for advanced training.",
+    ],
+    "compromised-extraction": [
+      "Target neutralized, but your approach was detected.",
+      "Stealth is your greatest asset. Work on noise discipline in the next exercise.",
+    ],
+    "destroyed": [
+      "Training vessel lost.",
+      "Review: monitor hull integrity, manage battery reserves, use depth changes to evade.",
+      "Training can be repeated.",
+    ],
+    "depleted": [
+      "Battery failure during training exercise.",
+      "Silent speed (1) conserves battery. Flank speed (3) drains it rapidly.",
+      "Balance speed against endurance.",
+    ],
+  },
+  routeHint: "Guided training. ORPHEUS walks you through all systems step by step.",
+};
+
 export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
+  // ─── Tier 0: Tutorial ───────────────────────────────────────────────────────
+
+  "tutorial-guided": TUTORIAL_GUIDED_ZONE,
+
+  "tutorial-supervised": {
+    id: "tutorial-supervised",
+    tier: 0,
+    name: "Advanced Training",
+    briefing: [
+      "Good to see you again, Captain. This exercise has less hand-holding.",
+      "Two submarine targets and a surface vessel. Destroy them all and extract.",
+      "I'll be watching, but I'll only step in if you seem stuck.",
+      "Show me what you learned. Use everything at your disposal.",
+    ],
+    enemies: [
+      { type: "submarine", label: "Training Sub Alpha", depth: "deep", behavior: "patrol", speed: 0.8, hp: 2, spawnMin: 30, spawnMax: 55 },
+      { type: "submarine", label: "Training Sub Beta", depth: "periscope", behavior: "patrol", speed: 0.9, hp: 2, spawnMin: 40, spawnMax: 65 },
+      { type: "boat", label: "Training Surface Contact", depth: "surface", behavior: "surface-run", speed: 1.2, hp: 1, spawnMin: 25, spawnMax: 50 },
+    ],
+    obstacles: [
+      { label: "Rock Formation", depth: "deep", spawnMin: 20, spawnMax: 60 },
+    ],
+    requiredKills: { subs: 2, boats: 1 },
+    extractionOffset: TERRAIN_LANDMARKS.extractionBay,
+    monsterPresence: "none",
+    corruptionGain: 0,
+    baseSalvage: 80,
+    familyConfig: { family: "patrol-hunt" },
+    debriefNarrative: {
+      "clean-extraction": [
+        "All targets neutralized. Clean extraction.",
+        "You're ready for live operations, Captain.",
+      ],
+      "compromised-extraction": [
+        "Targets down, but your signature was detected multiple times.",
+        "In the field, detection means depth charges. Sharpen your stealth.",
+      ],
+      "destroyed": [
+        "Training vessel destroyed.",
+        "Multiple contacts require careful target prioritization.",
+        "Engage one at a time. Use depth and quiet running between engagements.",
+      ],
+      "depleted": [
+        "Battery exhaustion during multi-target exercise.",
+        "With multiple targets, battery management becomes critical.",
+        "Plan your engagements around silent speed transit between contacts.",
+      ],
+    },
+    routeHint: "Semi-guided training. Multiple targets. ORPHEUS assists if you're stuck.",
+  },
+
+  // Backward-compatible alias for saves referencing "training-ops"
+  "training-ops": { ...TUTORIAL_GUIDED_ZONE, id: "training-ops", name: "Training Ops" },
+
   // ─── Tier 1: Linear Military ──────────────────────────────────────────────
 
   "patrol": {
@@ -325,8 +424,11 @@ export const ZONE_TEMPLATES: Record<string, ZoneTemplate> = {
 // ─── Zone Graph ──────────────────────────────────────────────────────────────
 
 export const ZONE_GRAPH: ZoneGraph = {
-  start: "patrol",
+  start: "tutorial-guided",
   edges: {
+    "tutorial-guided": ["tutorial-supervised"],
+    "tutorial-supervised": ["patrol"],
+    "training-ops": ["patrol"],
     "patrol": ["deep-recon"],
     "deep-recon": ["convoy-route", "the-trench", "silent-corridor"],
     "convoy-route": ["the-shelf", "graveyard-drift", "pressure-front"],

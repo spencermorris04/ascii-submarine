@@ -202,6 +202,57 @@ export interface StationEfficiency {
   sickbay: number;  // 0.0-1.0 healing rate for injured crew
 }
 
+// ─── Scenario beat types ─────────────────────────────────────────────────────
+
+export type ScenarioBeatEffect =
+  | { type: "TRANSCRIPT"; lines: Array<{ text: string; tone: EntryTone }> }
+  | { type: "CUE"; cue: AudioCue }
+  | { type: "SET_SESSION_FLAG"; flag: string }
+  | { type: "SPAWN_CONTACT"; spec: { type: ContactType; label: string; depth: DepthBand; behavior: ContactBehavior; speed: number; hp: number }; nearPlayer: boolean; distance: { min: number; max: number } }
+  | { type: "SET_ALERT"; delta: number }
+  | { type: "MODIFY_PLAYER"; battery?: number; hull?: number };
+
+export interface ScenarioBeat {
+  id: string;
+  zoneId: string;
+  flag: string;
+  condition: (s: GameState) => boolean;
+  effects: ScenarioBeatEffect[];
+}
+
+// ─── Tutorial types ──────────────────────────────────────────────────────────
+
+export interface TutorialProgress {
+  mode: "guided" | "supervised";
+  currentStepIndex: number;
+  stepCompletedTick: number | null;
+  nudgeTick: number;
+  completedStepIds: string[];
+  stuckTicks: number;
+  lastActionTick: number;
+}
+
+export interface TutorialStep {
+  id: string;
+  instruction: string;
+  detail: string[];
+  highlightKeys?: string[];
+  highlightGauge?: string;
+  allowedActions: Array<GameAction["type"]> | "all";
+  completionCondition: (state: GameState) => boolean;
+  autoAdvanceDelay?: number;
+  minTick?: number;
+}
+
+export interface TutorialNudge {
+  id: string;
+  flag: string;
+  tickThreshold: number;
+  condition: (state: GameState) => boolean;
+  message: string[];
+  priority: number;
+}
+
 // ─── Game entity types ─────────────────────────────────────────────────────────
 
 export interface PlayerState {
@@ -438,6 +489,8 @@ export interface GameState {
   // Monster encounter timer — tick when a monster was last near the player
   lastMonsterEncounterTick: number;
   monsterSpawnCounter: number; // how many forced spawns have occurred
+  // Tutorial system
+  tutorialProgress?: TutorialProgress | null;
 }
 
 export interface LoadoutMods {
@@ -508,6 +561,8 @@ export interface ObstacleSpec {
   spawnMax: number;
 }
 
+export type MissionFamily = "patrol-hunt" | "silent-transit" | "recovery";
+
 export interface ZoneTemplate {
   id: string;
   tier: number;
@@ -520,6 +575,9 @@ export interface ZoneTemplate {
   monsterPresence: MonsterPresence;
   corruptionGain: number;
   baseSalvage: number;
+  familyConfig?: { family: MissionFamily };
+  debriefNarrative?: Record<string, string[]>;
+  routeHint?: string;
 }
 
 export interface ZoneGraph {

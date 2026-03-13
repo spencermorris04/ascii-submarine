@@ -115,6 +115,35 @@ export function campaignReducer(
         activeConvoCrewId: null,
       };
       mission.stationEfficiency = computeStationEfficiency(mission.crewRoster.members);
+
+      // Tutorial mode flags and progress initialization
+      const zoneId = state.run.currentZoneId;
+      const tutorialMode =
+        zoneId === "tutorial-guided" || zoneId === "training-ops"
+          ? "guided" as const
+          : zoneId === "tutorial-supervised"
+            ? "supervised" as const
+            : null;
+
+      if (tutorialMode) {
+        mission.sessionFlags.tutorialMode = true;
+        mission.sessionFlags.noMonsterSpawns = true;
+        mission.tutorialProgress = {
+          mode: tutorialMode,
+          currentStepIndex: 0,
+          stepCompletedTick: null,
+          nudgeTick: 0,
+          completedStepIds: [],
+          stuckTicks: 0,
+          lastActionTick: 0,
+        };
+        if (tutorialMode === "guided") {
+          mission.sessionFlags.tutorialGuidedMode = true;
+        } else {
+          mission.sessionFlags.tutorialSupervisedMode = true;
+        }
+      }
+
       return {
         ...state,
         screen: "mission",
