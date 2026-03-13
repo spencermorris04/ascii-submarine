@@ -84,6 +84,8 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     behaviorProfile: { ...DEFAULT_BEHAVIOR_PROFILE },
     crewRoster: { members: [], activeDilemma: null, lastEventTick: -100, commsLog: [], activeConvoCrewId: null },
     stationEfficiency: { sonar: 1, weapons: 1, helm: 1, reactor: 1, sickbay: 0 },
+    lastMonsterEncounterTick: 0,
+    monsterSpawnCounter: 0,
     ...overrides,
   };
 }
