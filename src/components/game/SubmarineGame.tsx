@@ -42,6 +42,7 @@ import {
 } from "@/lib/game/eldritch";
 import type { CampaignAction, CampaignState, DepthBand, GameAction, GameState, TerminalEntry } from "@/lib/game/types";
 import { TutorialOverlay } from "./TutorialOverlay";
+import { RadarTutorialOverlay } from "./RadarTutorialOverlay";
 import {
   getCurrentStep,
   getCurrentTacticalWhy,
@@ -350,7 +351,6 @@ function SensorPanel({
   showMap,
   onToggleMap,
   intensity,
-  tutorialWaypoint,
 }: {
   state: GameState;
   targetDetails: string;
@@ -358,7 +358,6 @@ function SensorPanel({
   showMap: boolean;
   onToggleMap: () => void;
   intensity: EnvironmentIntensity;
-  tutorialWaypoint?: "nearest-contact" | "extraction" | null;
 }) {
   const lockStage = getLockStage(state);
   const weakestAxis = state.lockSolution.weakestAxis ? ` ${state.lockSolution.weakestAxis.toUpperCase()}` : "";
@@ -395,6 +394,10 @@ function SensorPanel({
   }, [xrayPreset]);
 
   const xrayMeta = XRAY_STYLE_OPTIONS.find((option) => option.id === xrayPreset) ?? XRAY_STYLE_OPTIONS[0];
+
+  // Tutorial step — computed once, used for both radar waypoint and overlay
+  const tutorialStep = state.tutorialProgress ? getCurrentStep(state) : null;
+  const tutorialWaypoint = tutorialStep?.waypointTarget ?? null;
 
   // Measure map container dimensions
   useLayoutEffect(() => {
@@ -539,6 +542,19 @@ function SensorPanel({
       ) : (
         <div ref={containerRef} className={styles.sensorDisplay}>
           <RadarCanvas state={state} width={canvasDims.width} height={canvasDims.height} corruption={corruption} tutorialWaypoint={tutorialWaypoint} />
+          {/* Tutorial overlay on radar */}
+          {state.tutorialProgress && tutorialStep && (
+            <RadarTutorialOverlay
+              tutorialProgress={state.tutorialProgress}
+              radarPrompt={(tutorialStep as any)?.radarPrompt ?? null}
+              highlightKeys={tutorialStep.highlightKeys}
+              totalSteps={GUIDED_STEPS.length}
+              isStepComplete={state.tutorialProgress.stepCompletedTick !== null}
+              blockedAction={state.tutorialProgress.blockedAction ?? null}
+              blockedAtTick={state.tutorialProgress.blockedAtTick ?? 0}
+              celebratingSection={state.tutorialProgress.celebratingSection ?? null}
+            />
+          )}
           {/* Sonar camera inset — picture-in-picture */}
           <div ref={sonarInsetRef} className={styles.sonarInset}>
             <SonarCameraCanvas
@@ -1825,7 +1841,7 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
         {/* 3-column dashboard: depth | sensor | ops */}
         <div className={styles.mainGrid}>
           <DepthGauge depth={state.player.depth} />
-          <SensorPanel state={state} targetDetails={targetDetails} corruption={corruption} showMap={showMap} onToggleMap={() => setShowMap((v) => !v)} intensity={envIntensity} tutorialWaypoint={state.tutorialProgress ? getCurrentStep(state)?.waypointTarget ?? null : null} />
+          <SensorPanel state={state} targetDetails={targetDetails} corruption={corruption} showMap={showMap} onToggleMap={() => setShowMap((v) => !v)} intensity={envIntensity} />
           <OpsPanel
             state={state}
             onAction={handleAction}
@@ -1861,6 +1877,7 @@ export function SubmarineGame({ campaignState, onCampaignAction }: SubmarineGame
                 blockedAtTick: state.tutorialProgress!.blockedAtTick ?? 0,
                 celebratingSection: state.tutorialProgress!.celebratingSection ?? null,
                 waypointTarget: step?.waypointTarget,
+                radarPrompt: (step as any)?.radarPrompt ?? null,
               };
             })() : undefined}
           />

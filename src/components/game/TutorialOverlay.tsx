@@ -59,10 +59,7 @@ let toastIdCounter = 0;
 
 export function TutorialOverlay({
   tutorialProgress,
-  currentInstruction,
-  currentDetail,
   highlightKeys,
-  tacticalWhy,
   totalSteps,
   isStepComplete,
   blockedAction,
@@ -131,15 +128,11 @@ export function TutorialOverlay({
     return () => clearTimeout(timer);
   }, [celebratingSection]);
 
-  // ── Guided mode ──
+  // ── Guided mode (compact — primary instructions now shown on radar overlay) ──
   if (tutorialProgress.mode === "guided") {
-    if (!currentInstruction) return null;
-
     const progressPct = totalSteps > 0
       ? ((tutorialProgress.currentStepIndex) / totalSteps) * 100
       : 0;
-    const latestToast = tutorialProgress.latestToast;
-    const showGuidedToast = latestToast && (latestToast.kind === "retry" || latestToast.kind === "validation");
 
     return (
       <div className={styles.guidedPanel}>
@@ -165,22 +158,7 @@ export function TutorialOverlay({
           TRAINING STEP {tutorialProgress.currentStepIndex + 1} / {totalSteps}
         </div>
 
-        {/* Instruction */}
-        <div className={styles.instruction} key={`instr-${tutorialProgress.currentStepIndex}`}>
-          {isStepComplete ? "Proceeding..." : currentInstruction}
-        </div>
-
-        {/* Detail lines */}
-        {!isStepComplete && currentDetail.length > 0 && (
-          <div className={styles.detailList}>
-            {currentDetail.map((line, i) => (
-              <div key={i} className={styles.detailLine}>
-                {line}
-              </div>
-            ))}
-          </div>
-        )}
-
+        {/* Retry/skip row */}
         {!isStepComplete && (tutorialProgress.retryCount > 0 || tutorialProgress.skipAvailable) && (
           <div className={styles.guidedMetaRow}>
             {tutorialProgress.retryCount > 0 && (
@@ -196,27 +174,6 @@ export function TutorialOverlay({
           </div>
         )}
 
-        {/* Key badges */}
-        {!isStepComplete && highlightKeys && highlightKeys.length > 0 && (
-          <div className={styles.keyBadges}>
-            {highlightKeys.map((key) => (
-              <span key={key} className={styles.keyBadge}>
-                {KEY_DISPLAY[key] ?? key.toUpperCase()}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {!isStepComplete && showGuidedToast && (
-          <div className={styles.guidedAssist}>
-            {latestToast.lines.map((line, i) => (
-              <div key={i} className={styles.guidedAssistLine}>
-                {line}
-              </div>
-            ))}
-          </div>
-        )}
-
         {/* Blocked action feedback */}
         {blockedLabel && (
           <div className={styles.blockedFeedback} key={`blocked-${blockedAtTick}`}>
@@ -227,19 +184,6 @@ export function TutorialOverlay({
                 — try {highlightKeys.map((k) => KEY_DISPLAY[k] ?? k.toUpperCase()).join(" or ")}
               </span>
             )}
-          </div>
-        )}
-
-        {!isStepComplete && tacticalWhy && tacticalWhy.length > 0 && (
-          <div className={styles.whyPrompt}>
-            Press ? for why this matters.
-          </div>
-        )}
-
-        {/* Completion checkmark */}
-        {isStepComplete && (
-          <div className={styles.completionMark}>
-            &#10003; Complete
           </div>
         )}
       </div>
