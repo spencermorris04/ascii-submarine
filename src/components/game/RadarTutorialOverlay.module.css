@@ -1,0 +1,378 @@
+/* ─── Radar Tutorial Overlay ───────────────────────────────────────────────── */
+
+/* Wrapper: covers the radar canvas, no pointer events */
+.wrapper {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  overflow: hidden;
+}
+
+/* ─── Primary Instruction Panel ────────────────────────────────────────────── */
+
+.promptPanel {
+  position: absolute;
+  left: 50%;
+  max-width: 80%;
+  padding: 12px 20px;
+  background: rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(255, 220, 80, 0.6);
+  border-radius: 6px;
+  text-align: center;
+}
+
+.promptTop {
+  top: 8%;
+  transform: translateX(-50%);
+}
+
+.promptCenter {
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.promptBottom {
+  bottom: 12%;
+  transform: translateX(-50%);
+}
+
+/* Style variants — border color */
+.styleAction {
+  border-color: rgba(255, 220, 80, 0.6);
+  animation: fadeIn 0.35s ease, tutorialPulseAction 2s ease-in-out infinite;
+}
+
+.styleObserve {
+  border-color: rgba(92, 255, 192, 0.5);
+  animation: fadeIn 0.35s ease, tutorialPulseObserve 2s ease-in-out infinite;
+}
+
+.styleWarning {
+  border-color: rgba(255, 100, 80, 0.6);
+  animation: fadeIn 0.35s ease, tutorialPulseWarning 2s ease-in-out infinite;
+}
+
+/* Main prompt text */
+.promptText {
+  font-family: monospace;
+  font-size: 14px;
+  font-weight: bold;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+}
+
+.promptTextAction {
+  color: rgba(255, 220, 80, 0.95);
+  text-shadow: 0 0 8px rgba(255, 220, 80, 0.3);
+}
+
+.promptTextObserve {
+  color: rgba(92, 255, 192, 0.95);
+  text-shadow: 0 0 8px rgba(92, 255, 192, 0.3);
+}
+
+.promptTextWarning {
+  color: rgba(255, 100, 80, 0.95);
+  text-shadow: 0 0 8px rgba(255, 100, 80, 0.3);
+}
+
+/* Subtext */
+.promptSubtext {
+  margin-top: 6px;
+  font-family: monospace;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  line-height: 1.4;
+  color: rgba(200, 255, 220, 0.6);
+}
+
+/* ─── Key Badges ───────────────────────────────────────────────────────────── */
+
+.keyBadgesRow {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* Position key badges below prompt based on prompt position */
+.keyBadgesTop {
+  top: calc(8% + 72px);
+}
+
+.keyBadgesCenter {
+  top: calc(50% + 36px);
+}
+
+.keyBadgesBottom {
+  bottom: calc(12% - 36px);
+}
+
+.keyBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 220, 80, 0.5);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.6);
+  font-family: monospace;
+  font-size: 13px;
+  font-weight: bold;
+  letter-spacing: 0.1em;
+  color: rgba(255, 220, 80, 0.95);
+}
+
+.keyBadgeAction {
+  border-color: rgba(255, 220, 80, 0.5);
+  color: rgba(255, 220, 80, 0.95);
+  animation: keyBadgePulseAction 1.5s ease-in-out infinite;
+}
+
+.keyBadgeObserve {
+  border-color: rgba(92, 255, 192, 0.5);
+  color: rgba(92, 255, 192, 0.95);
+  animation: keyBadgePulseObserve 1.5s ease-in-out infinite;
+}
+
+.keyBadgeWarning {
+  border-color: rgba(255, 100, 80, 0.5);
+  color: rgba(255, 100, 80, 0.95);
+  animation: keyBadgePulseWarning 1.5s ease-in-out infinite;
+}
+
+/* ─── Step Progress (top-right) ────────────────────────────────────────────── */
+
+.stepProgress {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.stepLabel {
+  font-family: monospace;
+  font-size: 8px;
+  letter-spacing: 0.18em;
+  color: rgba(92, 255, 192, 0.4);
+  text-transform: uppercase;
+}
+
+.stepBar {
+  width: 60px;
+  height: 2px;
+  background: rgba(92, 255, 192, 0.12);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.stepBarFill {
+  height: 100%;
+  background: rgba(255, 220, 80, 0.7);
+  transition: width 0.4s ease;
+}
+
+/* ─── Blocked Action Feedback ──────────────────────────────────────────────── */
+
+.blockedFeedback {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 8px 18px;
+  background: rgba(255, 60, 60, 0.15);
+  border: 1px solid rgba(255, 100, 80, 0.4);
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 100, 80, 0.95);
+  white-space: nowrap;
+  animation: blockedFlash 1.2s ease forwards;
+}
+
+/* ─── Section Celebration Banner ───────────────────────────────────────────── */
+
+.celebrationBanner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 14px 20px;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.8) 0%,
+    rgba(0, 0, 0, 0.5) 100%
+  );
+  border-bottom: 1px solid rgba(92, 255, 192, 0.3);
+  text-align: center;
+  animation: slideInFromTop 2.5s ease forwards;
+}
+
+.celebrationText {
+  font-family: monospace;
+  font-size: 14px;
+  font-weight: bold;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: rgba(92, 255, 192, 0.95);
+  text-shadow: 0 0 12px rgba(92, 255, 192, 0.5);
+}
+
+/* ─── Step Completion ──────────────────────────────────────────────────────── */
+
+.completionMark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: monospace;
+  font-size: 16px;
+  font-weight: bold;
+  letter-spacing: 0.12em;
+  color: rgba(92, 255, 192, 0.95);
+  text-shadow: 0 0 14px rgba(92, 255, 192, 0.6);
+  animation: fadeIn 0.35s ease;
+}
+
+/* ─── Keyframe Animations ──────────────────────────────────────────────────── */
+
+@keyframes tutorialPulseAction {
+  0%,
+  100% {
+    border-color: rgba(255, 220, 80, 0.4);
+  }
+  50% {
+    border-color: rgba(255, 220, 80, 0.8);
+  }
+}
+
+@keyframes tutorialPulseObserve {
+  0%,
+  100% {
+    border-color: rgba(92, 255, 192, 0.3);
+  }
+  50% {
+    border-color: rgba(92, 255, 192, 0.7);
+  }
+}
+
+@keyframes tutorialPulseWarning {
+  0%,
+  100% {
+    border-color: rgba(255, 100, 80, 0.4);
+  }
+  50% {
+    border-color: rgba(255, 100, 80, 0.8);
+  }
+}
+
+@keyframes keyBadgePulseAction {
+  0%,
+  100% {
+    box-shadow: 0 0 4px rgba(255, 220, 80, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 12px rgba(255, 220, 80, 0.6),
+      0 0 20px rgba(255, 220, 80, 0.3);
+  }
+}
+
+@keyframes keyBadgePulseObserve {
+  0%,
+  100% {
+    box-shadow: 0 0 4px rgba(92, 255, 192, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 12px rgba(92, 255, 192, 0.6),
+      0 0 20px rgba(92, 255, 192, 0.3);
+  }
+}
+
+@keyframes keyBadgePulseWarning {
+  0%,
+  100% {
+    box-shadow: 0 0 4px rgba(255, 100, 80, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 12px rgba(255, 100, 80, 0.6),
+      0 0 20px rgba(255, 100, 80, 0.3);
+  }
+}
+
+@keyframes slideInFromTop {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  10% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  85% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes blockedFlash {
+  0% {
+    opacity: 1;
+    background: rgba(255, 60, 60, 0.2);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    background: transparent;
+  }
+}
+
+/* ─── Reduced Motion ───────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .promptPanel,
+  .styleAction,
+  .styleObserve,
+  .styleWarning {
+    animation: none;
+  }
+  .keyBadge,
+  .keyBadgeAction,
+  .keyBadgeObserve,
+  .keyBadgeWarning {
+    animation: none;
+  }
+  .celebrationBanner {
+    animation: none;
+  }
+  .blockedFeedback {
+    animation: none;
+  }
+  .completionMark {
+    animation: none;
+  }
+}
