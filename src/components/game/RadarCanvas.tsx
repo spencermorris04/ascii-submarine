@@ -312,9 +312,22 @@ interface RadarCanvasProps {
   corruption: number;
   /** Tutorial waypoint: "nearest-contact" | "extraction" */
   tutorialWaypoint?: "nearest-contact" | "extraction" | null;
+  /** Enhanced tutorial guidance rendered on the radar */
+  tutorialStep?: {
+    radarArrow?: {
+      target: "nearest-contact" | "extraction" | "gauge" | "bearing";
+      label?: string;
+      gaugeName?: string;
+    };
+    radarHighlight?: {
+      type: "contact-ring" | "zone" | "depth-indicator" | "gauge-callout";
+      pulseSpeed?: number;
+      label?: string;
+    };
+  } | null;
 }
 
-export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint }: RadarCanvasProps) {
+export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint, tutorialStep }: RadarCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafIdRef = useRef<number>(0);
   const lastTickRef = useRef<number>(-1);
@@ -1417,6 +1430,25 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
       const tick = st.tick;
       const isTutorial = !!st.sessionFlags.tutorialMode;
 
+      /** Convert world-relative bearing (degrees) to radar-space angle (radians). */
+      function bearingToRadarAngle(worldDx: number, worldDy: number): number {
+        const brg = Math.atan2(worldDx, -worldDy) * 180 / Math.PI;
+        const rel = ((brg - st.player.heading + 540) % 360) - 180;
+        return ((rel - 90) * Math.PI) / 180;
+      }
+
+      /** Find the nearest revealed hostile contact (excluding obstacles/decoys). */
+      function findNearestRevealed(): { c: Contact; d: number } | null {
+        const revealed = st.contacts.filter(
+          (c) => c.revealedTicks > 0 && c.alive && c.type !== "obstacle" && c.type !== "decoy",
+        );
+        if (revealed.length === 0) return null;
+        return revealed.reduce((best, c) => {
+          const d = Math.hypot(c.x - st.player.x, c.y - st.player.y);
+          return d < best.d ? { c, d } : best;
+        }, { c: revealed[0], d: Infinity });
+      }
+
       // Visible hostile contacts (potential targets)
       const visibleHostiles = st.contacts
         .filter((c) => c.alive && c.type !== "obstacle" && c.type !== "decoy")
@@ -1442,22 +1474,147 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
           ctx.globalAlpha = pulseAlpha;
           ctx.shadowColor = COL_GUIDANCE;
           ctx.shadowBlur = 6;
-          const ringR = 14 + 3 * Math.sin(tick * 0.15);
+          const ringR = isTutorial
+            ? 22 + 5 * Math.sin(tick * 0.15)
+            : 14 + 3 * Math.sin(tick * 0.15);
           ctx.beginPath();
           ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
           ctx.stroke();
+          // Filled glow in tutorial mode
+          if (isTutorial) {
+            ctx.fillStyle = COL_HIGHLIGHT_PULSE;
+            ctx.globalAlpha = 0.08;
+            ctx.fill();
+          }
           ctx.restore();
 
           // "TARGET" label on nearest hostile
           if (contact === visibleHostiles[0].contact) {
             ctx.save();
-            ctx.font = "bold 7px monospace";
+            ctx.font = isTutorial ? "bold 10px monospace" : "bold 7px monospace";
             ctx.textAlign = "center";
             ctx.fillStyle = COL_GUIDANCE;
             ctx.globalAlpha = pulseAlpha + 0.3;
-            ctx.fillText("PRESS L", sx, sy - 20);
+            const labelY = sy - (isTutorial ? 28 : 20);
+            ctx.fillText("PRESS L", sx, labelY);
+            // Second label line with type/distance in tutorial mode
+            if (isTutorial) {
+              ctx.font = "bold 8px monospace";
+              ctx.globalAlpha = pulseAlpha + 0.2;
+              const cDist = Math.round(snapshot.distance);
+              ctx.fillText(`${contact.type.toUpperCase()} ${cDist}u`, sx, labelY + 12);
+            }
             ctx.restore();
           }
+        }
+      }
+
+      // ── Lock progress arc (tutorial mode) ─────────────────────────────────
+      if (isTutorial && hasTarget && st.lockProgress > 0) {
+        const lockedC = st.contacts.find((c) => c.id === st.targetId);
+        if (lockedC) {
+          const lockSnap = getContactSnapshot(st, lockedC);
+          if (lockSnap.visible) {
+            const plotD = Math.min(lockSnap.distance, PING_RANGE * 0.98);
+            const relBrg = ((lockSnap.relativeBearing - 90) * Math.PI) / 180;
+            const sR = plotD * wScale;
+            const targetSx = snap(cxPx + Math.cos(relBrg) * sR);
+            const targetSy = snap(cyPx + Math.sin(relBrg) * sR);
+            const lockArcR = 28;
+            const lockFraction = st.lockProgress / 100;
+            ctx.save();
+            ctx.strokeStyle = lockFraction >= 1.0 ? COL_LOCK_GAIN : COL_TARGET_LOCK;
+            ctx.lineWidth = 3;
+            ctx.shadowColor = ctx.strokeStyle;
+            ctx.shadowBlur = 6;
+            ctx.globalAlpha = 0.7 + 0.3 * Math.sin(tick * 0.25);
+            ctx.beginPath();
+            ctx.arc(targetSx, targetSy, lockArcR, -Math.PI / 2, -Math.PI / 2 + lockFraction * Math.PI * 2);
+            ctx.stroke();
+            // Lock percentage text
+            ctx.font = "bold 10px monospace";
+            ctx.textAlign = "center";
+            ctx.fillStyle = ctx.strokeStyle;
+            ctx.fillText(`${Math.round(st.lockProgress)}%`, targetSx, targetSy + lockArcR + 14);
+            ctx.restore();
+          }
+        }
+      }
+
+      // ── Triple-chevron directional arrows (tutorial mode) ─────────────────
+      if (isTutorial && tutorialStep?.radarArrow) {
+        const arrowTarget = tutorialStep.radarArrow.target;
+        let chevronAngle: number | null = null;
+
+        if (arrowTarget === "nearest-contact") {
+          const nearest = findNearestRevealed();
+          if (nearest) {
+            chevronAngle = bearingToRadarAngle(
+              nearest.c.x - st.player.x,
+              nearest.c.y - st.player.y,
+            );
+          }
+        } else if (arrowTarget === "extraction") {
+          chevronAngle = bearingToRadarAngle(
+            st.objective.extraction.x - st.player.x,
+            st.objective.extraction.y - st.player.y,
+          );
+        }
+
+        if (chevronAngle !== null) {
+          // Position chevrons at the edge of the radar disc
+          const chevX = cxPx + Math.cos(chevronAngle) * displayR * 0.82;
+          const chevY = cyPx + Math.sin(chevronAngle) * displayR * 0.82;
+          // Draw 3 stacked chevrons pointing toward target
+          ctx.save();
+          ctx.translate(chevX, chevY);
+          ctx.rotate(chevronAngle + Math.PI / 2);
+          ctx.fillStyle = COL_GUIDANCE;
+          for (let i = 0; i < 3; i++) {
+            const offset = i * 10;
+            const alpha = 0.3 + 0.6 * Math.sin(tick * 0.2 - i * 0.4);
+            ctx.globalAlpha = alpha;
+            ctx.beginPath();
+            ctx.moveTo(0, -8 - offset);
+            ctx.lineTo(-6, -2 - offset);
+            ctx.lineTo(6, -2 - offset);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+
+          // Label next to chevrons
+          if (tutorialStep.radarArrow.label) {
+            ctx.save();
+            ctx.font = "bold 9px monospace";
+            ctx.textAlign = "center";
+            ctx.fillStyle = COL_GUIDANCE;
+            ctx.globalAlpha = 0.6 + 0.3 * Math.sin(tick * 0.2);
+            ctx.fillText(tutorialStep.radarArrow.label, chevX, chevY + 18);
+            ctx.restore();
+          }
+        }
+
+        // ── Gauge callout arrow (points down from radar to dashboard) ──────
+        if (arrowTarget === "gauge") {
+          const gaugeArrowY = cyPx + displayR - 5;
+          ctx.save();
+          ctx.fillStyle = COL_GUIDANCE;
+          ctx.globalAlpha = 0.5 + 0.4 * Math.sin(tick * 0.2);
+          ctx.shadowColor = COL_GUIDANCE;
+          ctx.shadowBlur = 6;
+          // Down arrow
+          ctx.beginPath();
+          ctx.moveTo(cxPx - 5, gaugeArrowY);
+          ctx.lineTo(cxPx + 5, gaugeArrowY);
+          ctx.lineTo(cxPx, gaugeArrowY + 10);
+          ctx.closePath();
+          ctx.fill();
+          // Label
+          ctx.font = "bold 8px monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(tutorialStep.radarArrow.label || "LOOK \u2193", cxPx, gaugeArrowY - 6);
+          ctx.restore();
         }
       }
 
@@ -1498,19 +1655,23 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
       }
 
       if (promptText) {
+        const tutFont = isTutorial ? "bold 11px monospace" : "bold 9px monospace";
+        const tutPillH = isTutorial ? 20 : 16;
+        const tutBgAlpha = isTutorial ? 0.75 : 0.6;
+        const tutGlow = isTutorial ? 6 : 3;
         ctx.save();
-        ctx.font = "bold 9px monospace";
+        ctx.font = tutFont;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         // Background pill
         const tw = ctx.measureText(promptText).width + 12;
-        ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+        ctx.fillStyle = `rgba(0, 0, 0, ${tutBgAlpha})`;
         ctx.beginPath();
         const pillR = 6;
         const px = cxPx - tw / 2;
-        const py = promptY - 8;
+        const py = promptY - tutPillH / 2;
         const pw = tw;
-        const ph = 16;
+        const ph = tutPillH;
         ctx.moveTo(px + pillR, py);
         ctx.lineTo(px + pw - pillR, py);
         ctx.quadraticCurveTo(px + pw, py, px + pw, py + pillR);
@@ -1524,7 +1685,7 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
         // Text
         ctx.fillStyle = promptColor;
         ctx.shadowColor = promptColor;
-        ctx.shadowBlur = 3;
+        ctx.shadowBlur = tutGlow;
         ctx.globalAlpha = 0.7 + 0.3 * Math.sin(tick * 0.25);
         ctx.fillText(promptText, cxPx, promptY);
         ctx.restore();
@@ -1534,9 +1695,7 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
       if (st.phase === "extraction") {
         const edx = st.objective.extraction.x - st.player.x;
         const edy = st.objective.extraction.y - st.player.y;
-        const extBrg = Math.atan2(edx, -edy) * 180 / Math.PI;
-        const extRel = ((extBrg - st.player.heading + 540) % 360) - 180;
-        const extRad = ((extRel - 90) * Math.PI) / 180;
+        const extRad = bearingToRadarAngle(edx, edy);
         const arrowR = displayR * 0.85;
         const ax = cxPx + Math.cos(extRad) * arrowR;
         const ay = cyPx + Math.sin(extRad) * arrowR;
@@ -1549,15 +1708,23 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
         ctx.translate(ax, ay);
         ctx.rotate(extRad + Math.PI / 2);
         ctx.beginPath();
-        ctx.moveTo(0, -6);
-        ctx.lineTo(-4, 4);
-        ctx.lineTo(4, 4);
+        if (isTutorial) {
+          // Larger arrow triangle in tutorial mode
+          ctx.moveTo(0, -10);
+          ctx.lineTo(-7, 7);
+          ctx.lineTo(7, 7);
+        } else {
+          ctx.moveTo(0, -6);
+          ctx.lineTo(-4, 4);
+          ctx.lineTo(4, 4);
+        }
         ctx.closePath();
         ctx.fill();
-        ctx.font = "bold 7px monospace";
+        ctx.font = isTutorial ? "bold 10px monospace" : "bold 7px monospace";
         ctx.textAlign = "center";
         ctx.rotate(-(extRad + Math.PI / 2));
-        ctx.fillText("EXT", 0, 14);
+        const extDist2 = Math.round(Math.hypot(edx, edy));
+        ctx.fillText(isTutorial ? `EXT ${extDist2}u` : "EXT", 0, isTutorial ? 18 : 14);
         ctx.restore();
       }
 
@@ -1572,12 +1739,8 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
           wpY = st.objective.extraction.y;
           wpLabel = "OBJ";
         } else if (tutorialWaypoint === "nearest-contact") {
-          const revealed = st.contacts.filter((c) => c.revealedTicks > 0 && c.alive);
-          if (revealed.length > 0) {
-            const nearest = revealed.reduce((best, c) => {
-              const d = Math.hypot(c.x - st.player.x, c.y - st.player.y);
-              return d < best.d ? { c, d } : best;
-            }, { c: revealed[0], d: Infinity });
+          const nearest = findNearestRevealed();
+          if (nearest) {
             wpX = nearest.c.x;
             wpY = nearest.c.y;
             wpLabel = "TGT";
@@ -1588,9 +1751,7 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
           const wdx = wpX - st.player.x;
           const wdy = wpY - st.player.y;
           const wpDist = Math.hypot(wdx, wdy);
-          const wpBrg = Math.atan2(wdx, -wdy) * 180 / Math.PI;
-          const wpRel = ((wpBrg - st.player.heading + 540) % 360) - 180;
-          const wpRad = ((wpRel - 90) * Math.PI) / 180;
+          const wpRad = bearingToRadarAngle(wdx, wdy);
 
           // Pulsing arrow at edge of radar disc
           const arrowDist = Math.min(wpDist * wScale, displayR * 0.82);
