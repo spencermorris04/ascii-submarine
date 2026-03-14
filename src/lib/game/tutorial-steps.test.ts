@@ -613,7 +613,7 @@ describe("checkpoint retries and recall triggers", () => {
     state.player.noise = 10;
     state.lockSolution = {
       targetId: target.id,
-      bearing: 94,
+      bearing: 100,
       range: 90,
       depth: 92,
       signature: 42,

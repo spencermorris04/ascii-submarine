@@ -1283,17 +1283,16 @@ export function RadarCanvas({ state, width, height, corruption, tutorialWaypoint
 
       ctx.save();
 
-      // ── Lock axis arcs (4 quadrants: bearing/range/depth/signature) ──────
+      // ── Lock axis arcs (3 segments: range/depth/signature) ──────
       if (!fireReady && lockProgress > 0) {
         const arcR = snap(size + 6);
         const lock = st.lockSolution;
         const axes: [number, number, string, string][] = [
-          [lock.bearing / 100, -Math.PI * 0.5, COL_LOCK_BEARING, "BRG"],
-          [lock.range / 100, 0, COL_LOCK_RANGE, "RNG"],
-          [lock.depth / 100, Math.PI * 0.5, COL_LOCK_DEPTH, "DEP"],
-          [lock.signature / 100, Math.PI, COL_LOCK_SIG, "SIG"],
+          [lock.range / 100, -Math.PI / 3, COL_LOCK_RANGE, "RNG"],
+          [lock.depth / 100, Math.PI / 3 * 2, COL_LOCK_DEPTH, "DEP"],
+          [lock.signature / 100, Math.PI / 3 * 5, COL_LOCK_SIG, "SIG"],
         ];
-        const quadrantSpan = Math.PI * 0.42; // slightly less than PI/2 for gaps
+        const quadrantSpan = Math.PI * 0.56; // slightly less than 2PI/3 for gaps
 
         for (const [frac, startAngle, axisCol, label] of axes) {
           const a0 = startAngle - quadrantSpan / 2;

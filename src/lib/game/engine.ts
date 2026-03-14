@@ -166,7 +166,7 @@ function clamp(value: number, min: number, max: number) {
 function emptyLockSolution(targetId: string | null = null): LockSolution {
   return {
     targetId,
-    bearing: 0,
+    bearing: 100, // bearing is no longer a lock factor; kept at 100 for UI arc display
     range: 0,
     depth: 0,
     signature: 0,
@@ -191,11 +191,12 @@ function wrapAngle(angle: number) {
 }
 
 function computeLockProgress(lock: LockSolution) {
+  // Lock is proximity-based: range, depth, and signature.
+  // Bearing is no longer a factor — sonar tracks contacts regardless of heading.
   return clamp(
-    (lock.bearing * 0.34) +
-      (lock.range * 0.24) +
-      (lock.depth * 0.18) +
-      (lock.signature * 0.24),
+    (lock.range * 0.38) +
+      (lock.depth * 0.24) +
+      (lock.signature * 0.38),
     0,
     100,
   );
@@ -203,7 +204,6 @@ function computeLockProgress(lock: LockSolution) {
 
 function getWeakestLockAxis(lock: LockSolution): LockAxis | null {
   const axes: Array<[LockAxis, number]> = [
-    ["bearing", lock.bearing],
     ["range", lock.range],
     ["depth", lock.depth],
     ["signature", lock.signature],
@@ -231,9 +231,9 @@ function getLockSignatureTarget(state: GameState, target: Contact, snapshot: Hud
     -12;
   const aspectClarity =
     offBow <= 10 ? 10 :
-    offBow <= 24 ? 6 :
-    offBow <= 40 ? 2 :
-    -6;
+    offBow <= 30 ? 6 :
+    offBow <= 60 ? 3 :
+    1;
   const depthClarity =
     depthDelta === 0 ? 6 :
     depthDelta === 1 ? 2 :
@@ -2265,7 +2265,7 @@ function cycleTarget(state: GameState) {
   state.targetId = nextTarget.contact.id;
   state.lockSolution = {
     targetId: nextTarget.contact.id,
-    bearing: clamp(32 - Math.abs(nextTarget.snapshot.relativeBearing) * 0.45, 8, 36) * weaponsOrder.quality,
+    bearing: 100,
     range: clamp(36 - Math.max(0, nextTarget.snapshot.distance - TORPEDO_RANGE) * 0.7, 10, 42) * weaponsOrder.quality,
     depth: clamp(40 - Math.abs(depthIndex(state.player.depth) - depthIndex(nextTarget.contact.depth)) * 18, 8, 40) * weaponsOrder.quality,
     signature: clamp(nextTarget.contact.revealedTicks * 7 + nextTarget.contact.detectionConfidence * 0.3 + (nextTarget.contact.seenByPeriscope ? 18 : 0), 14, 48) * weaponsOrder.quality,
@@ -2276,7 +2276,7 @@ function cycleTarget(state: GameState) {
     state,
     "terminal",
     "info",
-    `Tracking ${nextTarget.contact.label}. Hold bearing ${Math.round(nextTarget.snapshot.bearing)} and build a firing solution.${!weaponsOrder.staffed ? " Fire control is unmanned." : weaponsOrder.readiness < 35 ? " Fire control is strained." : ""}`,
+    `Tracking ${nextTarget.contact.label}. Stay within torpedo range and build a firing solution.${!weaponsOrder.staffed ? " Fire control is unmanned." : weaponsOrder.readiness < 35 ? " Fire control is strained." : ""}`,
   );
 }
 
@@ -2308,8 +2308,7 @@ function updateLock(state: GameState) {
   const weaponsEff = state.stationEfficiency.weapons;
   const weaponsReadiness = roster.stationStatus.torpedo.readiness / 100;
   const sonarReadiness = roster.stationStatus.sonar.readiness / 100;
-  const aligned = Math.abs(snapshot.relativeBearing) <= 18;
-  const alignmentBonus = (aligned ? 14 : 7) * weaponsEff * weaponsReadiness * (0.75 + sonarReadiness * 0.25);
+  const proximityBonus = 12 * weaponsEff * weaponsReadiness * (0.75 + sonarReadiness * 0.25);
 
   // Battery penalty: low battery degrades lock settle rate
   const batteryFactor = state.player.battery < 25 ? 0.4 : state.player.battery < 45 ? 0.7 : 1.0;
@@ -2323,7 +2322,7 @@ function updateLock(state: GameState) {
 
   const prevLock = state.lockProgress;
   state.lockProgress = clamp(
-    state.lockProgress + (alignmentBonus * batteryFactor) + stressDrift + readinessDrift - rangePenalty,
+    state.lockProgress + (proximityBonus * batteryFactor) + stressDrift + readinessDrift - rangePenalty,
     0,
     100,
   );
@@ -2338,7 +2337,6 @@ function updateLock(state: GameState) {
   if (state.tick % 18 === 0 && state.lockProgress < 100 && state.lockProgress > 10) {
     const problems: string[] = [];
     if (outOfRange) problems.push(`target beyond torpedo range (${Math.round(snapshot.distance)}/${TORPEDO_RANGE}u)`);
-    if (!aligned) problems.push(`bearing off — turn toward target (${Math.round(Math.abs(snapshot.relativeBearing))}° off-bow)`);
     if (batteryFactor < 1) problems.push(`low battery degrading fire control (${Math.round(state.player.battery)}%)`);
     if (stressDrift < 0) problems.push(`crew stress causing lock drift (${Math.round(state.player.stress)}%)`);
     if (readinessDrift < 0) problems.push(`fire control watch saturated (${Math.round(weaponsReadiness * 100)} readiness)`);
@@ -3608,7 +3606,7 @@ function cycleTargetAdvanced(state: GameState) {
   const signatureTarget = getLockSignatureTarget(state, nextTarget.contact, nextTarget.snapshot);
   state.lockSolution = {
     targetId: nextTarget.contact.id,
-    bearing: clamp(32 - Math.abs(nextTarget.snapshot.relativeBearing) * 0.45, 8, 36),
+    bearing: 100,
     range: clamp(36 - Math.max(0, nextTarget.snapshot.distance - TORPEDO_RANGE) * 0.7, 10, 42),
     depth: clamp(40 - Math.abs(depthIndex(state.player.depth) - depthIndex(nextTarget.contact.depth)) * 18, 8, 40),
     signature: clamp(signatureTarget * 0.62, 20, 58),
@@ -3619,7 +3617,7 @@ function cycleTargetAdvanced(state: GameState) {
     state,
     "terminal",
     "info",
-    `Tracking ${nextTarget.contact.label}. Hold bearing ${Math.round(nextTarget.snapshot.bearing)} and build a firing solution.`,
+    `Tracking ${nextTarget.contact.label}. Stay within torpedo range and build a firing solution.`,
   );
 }
 
@@ -3639,10 +3637,9 @@ function updateLockAdvanced(state: GameState) {
   const previousProgress = state.lockProgress;
 
   if (!snapshot.visible) {
-    state.lockSolution.bearing = clamp(state.lockSolution.bearing - 16, 0, 100);
-    state.lockSolution.range = clamp(state.lockSolution.range - 12, 0, 100);
-    state.lockSolution.depth = clamp(state.lockSolution.depth - 10, 0, 100);
-    state.lockSolution.signature = clamp(state.lockSolution.signature - 18, 0, 100);
+    state.lockSolution.range = clamp(state.lockSolution.range - 5, 0, 100);
+    state.lockSolution.depth = clamp(state.lockSolution.depth - 4, 0, 100);
+    state.lockSolution.signature = clamp(state.lockSolution.signature - 8, 0, 100);
     updateStoredLockProgress(state);
     if (state.lockProgress === 0) {
       pushEntry(state, "terminal", "warning", "Target lock dissolved. The sea stole the outline.");
@@ -3652,24 +3649,17 @@ function updateLockAdvanced(state: GameState) {
   }
 
   const weaponsEff = state.stationEfficiency.weapons;
-  const offBow = Math.abs(snapshot.relativeBearing);
   const depthDelta = Math.abs(depthIndex(state.player.depth) - depthIndex(target.depth));
   const batteryFactor = state.player.battery < 25 ? 0.55 : state.player.battery < 45 ? 0.78 : 1.0;
   const stressPenalty = state.player.stress > 75 ? 7 : state.player.stress > 60 ? 3 : 0;
   const signatureTarget = getLockSignatureTarget(state, target, snapshot);
-  const bearingGain =
-    offBow <= 15 ? 14 :
-    offBow <= 30 ? 8 :
-    offBow <= 55 ? 2 :
-    -4;
-  const rangeGain = snapshot.distance <= TORPEDO_RANGE ? (snapshot.distance < TORPEDO_RANGE * 0.72 ? 10 : 7) : -6;
+  const rangeGain = snapshot.distance <= TORPEDO_RANGE ? (snapshot.distance < TORPEDO_RANGE * 0.72 ? 10 : 7) : -4;
   const depthGain =
     depthDelta === 0 ? 10 :
     depthDelta === 1 ? 5 :
-    -8;
+    -4;
 
-  state.lockSolution.bearing = clamp(state.lockSolution.bearing + bearingGain * weaponsEff * batteryFactor - stressPenalty * 0.55, 0, 100);
-  state.lockSolution.range = clamp(state.lockSolution.range + rangeGain * batteryFactor - stressPenalty * 0.35, 0, 100);
+  state.lockSolution.range = clamp(state.lockSolution.range + rangeGain * weaponsEff * batteryFactor - stressPenalty * 0.35, 0, 100);
   state.lockSolution.depth = clamp(state.lockSolution.depth + depthGain - stressPenalty * 0.2, 0, 100);
   // Signature uses exponential approach but with a minimum gain floor so it can
   // actually converge to the target instead of asymptotically stalling
@@ -3689,7 +3679,6 @@ function updateLockAdvanced(state: GameState) {
   if (state.tick % 18 === 0 && state.lockProgress < fireThreshold && state.lockProgress > 10) {
     const weakestAxis = state.lockSolution.weakestAxis;
     const problems: string[] = [];
-    if (weakestAxis === "bearing") problems.push(`bearing drift ${Math.round(offBow)}° off-bow`);
     if (weakestAxis === "range") problems.push(`range gate open at ${Math.round(snapshot.distance)}u`);
     if (weakestAxis === "depth") problems.push(`depth separation ${depthDelta} band${depthDelta === 1 ? "" : "s"}`);
     if (weakestAxis === "signature") {

@@ -77,7 +77,7 @@ function makeMinimalState(overrides: Partial<GameState> = {}): GameState {
       recoveryComplete: false, recoveryCorruptionPerTick: 0, recoveryNarrative: [],
     },
     transcript: [], targetId: null,
-    lockSolution: { targetId: null, bearing: 0, range: 0, depth: 0, signature: 0, weakestAxis: null },
+    lockSolution: { targetId: null, bearing: 100, range: 0, depth: 0, signature: 0, weakestAxis: null },
     lockProgress: 0, pingCooldown: 0, pingFlash: 0, recentPing: 0,
     compromised: false, ending: null,
     unlockRecord: {

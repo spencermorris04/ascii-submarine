@@ -196,7 +196,7 @@ describe("tutorial engine integration", () => {
     state.targetId = target.id;
     state.lockSolution = {
       targetId: target.id,
-      bearing: 92,
+      bearing: 100,
       range: 90,
       depth: 92,
       signature: 30,

@@ -68,7 +68,7 @@ export type DetectionStage = "undetected" | "detected" | "tracking" | "hot" | "l
 
 export type LockStage = "none" | "painted" | "tracked" | "locked" | "fire-ready";
 
-export type LockAxis = "bearing" | "range" | "depth" | "signature";
+export type LockAxis = "range" | "depth" | "signature";
 
 export type HuntStage = "cold" | "search" | "fix" | "contain" | "kill";
 

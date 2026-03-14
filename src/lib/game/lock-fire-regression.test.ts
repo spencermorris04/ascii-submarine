@@ -5,12 +5,10 @@ import type { Contact, GameState } from "./types";
 /**
  * Regression tests for the lock-on and fire mechanic.
  *
- * Historical bug: lock progress could never reach the fire threshold (88% for
- * standard torpedoes) because:
- * 1. Bearing gains were too narrow (only +12 within 10° off-bow, -8 beyond 40°)
- * 2. Signature used an exponential decay `(target - current) * 0.32` that
- *    asymptotically approached but never reached its target value
- * 3. Lock decayed too aggressively when bearing drifted even briefly
+ * The lock system is proximity-based: range, depth, and signature determine
+ * lock progress. Bearing/heading is NOT a factor — sonar tracks contacts
+ * regardless of which direction the player faces. The player just needs to
+ * stay within torpedo range with the target visible.
  */
 
 function placeContactNearPlayer(state: GameState, offsetX: number, offsetY: number): Contact {
@@ -32,7 +30,7 @@ function gameBearing(player: { x: number; y: number }, target: { x: number; y: n
   return bearingFrom(player, target);
 }
 
-describe("lock-on regression: lock must reach fire threshold", () => {
+describe("lock-on regression: proximity-based lock mechanic", () => {
   it("lock reaches fire threshold (88%) within 8 ticks under ideal conditions", () => {
     let state = createInitialState(42);
     state.player.battery = 100;
@@ -40,7 +38,6 @@ describe("lock-on regression: lock must reach fire threshold", () => {
     state.activeView = "radar";
     state.recentPing = 0;
 
-    // Place contact 40u ahead, well within torpedo range
     const contact = placeContactNearPlayer(state, 40, 0);
     state.player.heading = gameBearing(state.player, contact);
 
@@ -53,7 +50,6 @@ describe("lock-on regression: lock must reach fire threshold", () => {
       contact.speed = 0;
       contact.revealedTicks = 10;
       contact.alive = true;
-      state.player.heading = gameBearing(state.player, contact);
 
       state = gameReducer(state, { type: "TICK" });
 
@@ -64,7 +60,6 @@ describe("lock-on regression: lock must reach fire threshold", () => {
     }
 
     expect(reachedThreshold).toBe(true);
-    // Should reach threshold quickly — within 8 ticks
     expect(ticksToThreshold).toBeLessThanOrEqual(8);
   });
 
@@ -80,12 +75,10 @@ describe("lock-on regression: lock must reach fire threshold", () => {
 
     state = gameReducer(state, { type: "LOCK_TARGET" });
 
-    // Tick until lock reaches threshold, then fire immediately
     for (let i = 0; i < 15; i++) {
       contact.speed = 0;
       contact.revealedTicks = 10;
       contact.alive = true;
-      state.player.heading = gameBearing(state.player, contact);
       state = gameReducer(state, { type: "TICK" });
 
       if (state.lockProgress >= 88) {
@@ -100,15 +93,14 @@ describe("lock-on regression: lock must reach fire threshold", () => {
     expect(state.player.torpedoes).toBeLessThan(torpedoesBefore);
   });
 
-  it("lock stays above threshold while player maintains bearing", () => {
+  it("lock stays above threshold while player maintains proximity", () => {
     let state = createInitialState(42);
     state.player.battery = 100;
     state.player.stress = 0;
-    state.player.speed = "silent"; // slow speed to avoid overshooting
+    state.player.speed = "silent";
     state.activeView = "radar";
     state.recentPing = 5;
 
-    // Place contact further away to avoid overshoot at silent speed
     const contact = placeContactNearPlayer(state, 60, 0);
     state.player.heading = gameBearing(state.player, contact);
 
@@ -119,7 +111,6 @@ describe("lock-on regression: lock must reach fire threshold", () => {
       contact.speed = 0;
       contact.revealedTicks = 10;
       contact.alive = true;
-      state.player.heading = gameBearing(state.player, contact);
       state = gameReducer(state, { type: "TICK" });
     }
 
@@ -131,7 +122,6 @@ describe("lock-on regression: lock must reach fire threshold", () => {
       contact.speed = 0;
       contact.revealedTicks = 10;
       contact.alive = true;
-      state.player.heading = gameBearing(state.player, contact);
       state = gameReducer(state, { type: "TICK" });
 
       if (state.lockProgress < 88) {
@@ -142,7 +132,7 @@ describe("lock-on regression: lock must reach fire threshold", () => {
     expect(droppedBelow).toBe(false);
   });
 
-  it("lock works with moderate bearing offset (20° off-bow)", () => {
+  it("lock works regardless of heading — facing away from target", () => {
     let state = createInitialState(42);
     state.player.battery = 100;
     state.player.stress = 0;
@@ -150,26 +140,26 @@ describe("lock-on regression: lock must reach fire threshold", () => {
     state.recentPing = 5;
 
     const contact = placeContactNearPlayer(state, 40, 0);
-    // Point ~20° away from the target
+    // Face completely away from the target (180° off)
     const targetBearing = gameBearing(state.player, contact);
-    state.player.heading = (targetBearing + 20) % 360;
+    state.player.heading = (targetBearing + 180) % 360;
 
     state = gameReducer(state, { type: "LOCK_TARGET" });
 
-    // With 20° off-bow, lock should still be achievable within ~12 ticks
+    // Lock should still build — bearing is not a factor
     for (let i = 0; i < 12; i++) {
       contact.speed = 0;
       contact.revealedTicks = 10;
       contact.alive = true;
-      // Keep the same 20° offset (player doesn't correct)
-      state.player.heading = (gameBearing(state.player, contact) + 20) % 360;
+      // Keep facing away
+      state.player.heading = (gameBearing(state.player, contact) + 180) % 360;
       state = gameReducer(state, { type: "TICK" });
     }
 
     expect(state.lockProgress).toBeGreaterThanOrEqual(88);
   });
 
-  it("lock degrades gracefully when bearing drifts beyond 55°", () => {
+  it("lock degrades when target moves out of range, not when heading changes", () => {
     let state = createInitialState(42);
     state.player.battery = 100;
     state.player.stress = 0;
@@ -177,33 +167,30 @@ describe("lock-on regression: lock must reach fire threshold", () => {
     state.recentPing = 5;
 
     const contact = placeContactNearPlayer(state, 40, 0);
-    state.player.heading = gameBearing(state.player, contact);
 
     state = gameReducer(state, { type: "LOCK_TARGET" });
 
-    // Build to full lock
+    // Build full lock
     for (let i = 0; i < 10; i++) {
       contact.speed = 0;
       contact.revealedTicks = 10;
       contact.alive = true;
-      state.player.heading = gameBearing(state.player, contact);
       state = gameReducer(state, { type: "TICK" });
     }
 
     const peakProgress = state.lockProgress;
     expect(peakProgress).toBeGreaterThanOrEqual(88);
 
-    // Now turn away 60° — lock should degrade but not instantly zero out
+    // Turn away 180° — lock should NOT degrade because bearing isn't a factor
     for (let i = 0; i < 5; i++) {
       contact.speed = 0;
       contact.revealedTicks = 10;
       contact.alive = true;
-      state.player.heading = (gameBearing(state.player, contact) + 60) % 360;
+      state.player.heading = (gameBearing(state.player, contact) + 180) % 360;
       state = gameReducer(state, { type: "TICK" });
     }
 
-    // Should have degraded but still be above 50 (not instantly destroyed)
-    expect(state.lockProgress).toBeGreaterThan(50);
-    expect(state.lockProgress).toBeLessThan(peakProgress);
+    // Lock should still be near peak since only proximity matters
+    expect(state.lockProgress).toBeGreaterThanOrEqual(peakProgress - 5);
   });
 });

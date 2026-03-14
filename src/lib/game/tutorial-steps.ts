@@ -220,12 +220,6 @@ function getFailureReasonFromShot(state: GameState): string {
     return "too-far";
   }
 
-  const bearing = (Math.atan2(target.y - state.player.y, target.x - state.player.x) * 180) / Math.PI;
-  const relative = ((bearing - state.player.heading + 540) % 360) - 180;
-  if (Math.abs(relative) > 18 || state.lockSolution.weakestAxis === "bearing") {
-    return "wrong-angle";
-  }
-
   if (state.lockSolution.weakestAxis === "signature" || state.lockSolution.signature < 58) {
     return "weak-signature";
   }
@@ -234,7 +228,7 @@ function getFailureReasonFromShot(state: GameState): string {
     return "too-noisy";
   }
 
-  return "wrong-angle";
+  return "weak-signature";
 }
 
 function applyOverride(step: TutorialStep, override: TutorialStepOverride | undefined): TutorialStep {

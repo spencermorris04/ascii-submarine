@@ -77,7 +77,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     },
     transcript: [],
     targetId: null,
-    lockSolution: { targetId: null, bearing: 0, range: 0, depth: 0, signature: 0, weakestAxis: null },
+    lockSolution: { targetId: null, bearing: 100, range: 0, depth: 0, signature: 0, weakestAxis: null },
     lockProgress: 0,
     pingCooldown: 0,
     pingFlash: 0,

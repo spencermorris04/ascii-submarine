@@ -357,7 +357,7 @@ describe("game engine – core mechanics", () => {
     state.targetId = target.id;
     state.lockSolution = {
       targetId: target.id,
-      bearing: 90,
+      bearing: 100,
       range: 88,
       depth: 92,
       signature: 28,
