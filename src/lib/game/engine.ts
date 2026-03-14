@@ -937,8 +937,8 @@ export function getLockStage(state: GameState): LockStage {
     : 0;
   const fireThreshold = getFireControlThreshold(state);
   if (!snap.visible) return "painted";
-  if (state.lockProgress < 38 || weakestAxisValue < 24) return "tracked";
-  if (state.lockProgress < fireThreshold || weakestAxisValue < 52) return "locked";
+  if (state.lockProgress < 38 || weakestAxisValue < 20) return "tracked";
+  if (state.lockProgress < fireThreshold || weakestAxisValue < 40) return "locked";
   return "fire-ready";
 }
 
@@ -3658,21 +3658,25 @@ function updateLockAdvanced(state: GameState) {
   const stressPenalty = state.player.stress > 75 ? 7 : state.player.stress > 60 ? 3 : 0;
   const signatureTarget = getLockSignatureTarget(state, target, snapshot);
   const bearingGain =
-    offBow <= 10 ? 12 :
-    offBow <= 24 ? 7 :
-    offBow <= 40 ? 2 :
-    -8;
-  const rangeGain = snapshot.distance <= TORPEDO_RANGE ? (snapshot.distance < TORPEDO_RANGE * 0.72 ? 9 : 6) : -10;
+    offBow <= 15 ? 14 :
+    offBow <= 30 ? 8 :
+    offBow <= 55 ? 2 :
+    -4;
+  const rangeGain = snapshot.distance <= TORPEDO_RANGE ? (snapshot.distance < TORPEDO_RANGE * 0.72 ? 10 : 7) : -6;
   const depthGain =
-    depthDelta === 0 ? 8 :
-    depthDelta === 1 ? 4 :
-    -12;
+    depthDelta === 0 ? 10 :
+    depthDelta === 1 ? 5 :
+    -8;
 
   state.lockSolution.bearing = clamp(state.lockSolution.bearing + bearingGain * weaponsEff * batteryFactor - stressPenalty * 0.55, 0, 100);
   state.lockSolution.range = clamp(state.lockSolution.range + rangeGain * batteryFactor - stressPenalty * 0.35, 0, 100);
   state.lockSolution.depth = clamp(state.lockSolution.depth + depthGain - stressPenalty * 0.2, 0, 100);
+  // Signature uses exponential approach but with a minimum gain floor so it can
+  // actually converge to the target instead of asymptotically stalling
+  const sigDelta = signatureTarget - state.lockSolution.signature;
+  const sigGain = sigDelta > 0 ? Math.max(sigDelta * 0.32, 2.5) : sigDelta * 0.32;
   state.lockSolution.signature = clamp(
-    state.lockSolution.signature + (signatureTarget - state.lockSolution.signature) * 0.32 - stressPenalty * 0.15,
+    state.lockSolution.signature + sigGain - stressPenalty * 0.15,
     0,
     100,
   );
