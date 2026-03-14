@@ -81,8 +81,8 @@ describe("tutorial step definitions", () => {
     }
   });
 
-  it("has exactly 20 guided steps", () => {
-    expect(GUIDED_STEPS.length).toBe(20);
+  it("has exactly 27 guided steps", () => {
+    expect(GUIDED_STEPS.length).toBe(27);
   });
 
   it("has exactly 15 supervised nudges", () => {
