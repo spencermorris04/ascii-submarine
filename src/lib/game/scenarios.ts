@@ -541,6 +541,7 @@ const PRESSURE_FRONT_BEATS: ScenarioBeat[] = [
 // ─── Tutorial: Guided Beats ─────────────────────────────────────────────────
 
 export const TUTORIAL_GUIDED_BEATS: ScenarioBeat[] = [
+  // ── Phase 1: Orientation & Movement ──────────────────────────────────────────
   {
     id: "guided-welcome",
     zoneId: "tutorial-guided",
@@ -548,43 +549,45 @@ export const TUTORIAL_GUIDED_BEATS: ScenarioBeat[] = [
     condition: (s) => s.tick === 2,
     effects: [
       { type: "TRANSCRIPT", lines: [
-        { text: "ORPHEUS: Systems online. All stations reporting.", tone: "info" },
-        { text: "ORPHEUS: Beginning guided training sequence.", tone: "info" },
+        { text: "ORPHEUS: All systems nominal. Beginning guided training sequence.", tone: "info" },
+        { text: "ORPHEUS: First, familiarize yourself with your gauges — hull integrity, battery, and noise levels.", tone: "info" },
       ]},
     ],
   },
+
+  // ── Phase 2: First Contact & Combat ──────────────────────────────────────────
   {
-    id: "guided-first-ping",
+    id: "guided-first-contact",
     zoneId: "tutorial-guided",
-    flag: "scenario:guidedFirstPing",
-    condition: (s) => s.behaviorProfile.pingsIssued >= 1 && !s.sessionFlags["scenario:guidedFirstPing"],
+    flag: "scenario:guidedFirstContact",
+    condition: (s) => s.behaviorProfile.pingsIssued >= 1,
     effects: [
       { type: "TRANSCRIPT", lines: [
-        { text: "ORPHEUS: Sonar pulse sent. Analyzing returns...", tone: "info" },
-        { text: "ORPHEUS: Contact painted. One submarine, slow patrol pattern.", tone: "info" },
+        { text: "ORPHEUS: Sonar return positive. One submarine contact, slow patrol.", tone: "info" },
+        { text: "ORPHEUS: Close to within torpedo range and initiate targeting lock.", tone: "info" },
       ]},
       { type: "CUE", cue: "contact-new" },
     ],
   },
   {
-    id: "guided-lock-started",
+    id: "guided-lock-engaged",
     zoneId: "tutorial-guided",
-    flag: "scenario:guidedLockStarted",
+    flag: "scenario:guidedLockEngaged",
     condition: (s) => s.lockProgress > 0 && s.lockProgress < 100,
     effects: [
       { type: "TRANSCRIPT", lines: [
-        { text: "ORPHEUS: Targeting computer engaged. Maintain heading for firing solution.", tone: "info" },
+        { text: "ORPHEUS: Targeting computer active. Maintain heading — lock is building.", tone: "info" },
       ]},
     ],
   },
   {
-    id: "guided-lock-complete",
+    id: "guided-lock-ready",
     zoneId: "tutorial-guided",
-    flag: "scenario:guidedLockComplete",
+    flag: "scenario:guidedLockReady",
     condition: (s) => s.lockProgress >= 100 && s.behaviorProfile.torpedoesFired === 0,
     effects: [
       { type: "TRANSCRIPT", lines: [
-        { text: "ORPHEUS: Firing solution complete. Weapon is ready.", tone: "info" },
+        { text: "ORPHEUS: Firing solution complete. Weapon is hot.", tone: "info" },
       ]},
       { type: "CUE", cue: "success" },
     ],
@@ -597,79 +600,180 @@ export const TUTORIAL_GUIDED_BEATS: ScenarioBeat[] = [
     effects: [
       { type: "SET_SESSION_FLAG", flag: "tutorial:firstKill" },
       { type: "TRANSCRIPT", lines: [
-        { text: "ORPHEUS: Target destroyed. Direct hit.", tone: "info" },
-        { text: "ORPHEUS: Excellent shooting, Captain. Now let's work on evasion.", tone: "info" },
+        { text: "ORPHEUS: Target destroyed. Direct hit — excellent shooting, Captain.", tone: "info" },
+        { text: "ORPHEUS: Now let's practice advanced maneuvers.", tone: "info" },
       ]},
       { type: "CUE", cue: "success" },
     ],
   },
+
+  // ── Phase 3: Depth & Passive Sonar ───────────────────────────────────────────
   {
-    id: "guided-stealth-ready",
+    id: "guided-depth-lesson",
     zoneId: "tutorial-guided",
-    flag: "scenario:guidedStealthReady",
-    condition: (s) =>
-      !!s.sessionFlags["tutorial:firstKill"] &&
-      !s.sessionFlags["scenario:guidedStealthReady"] &&
-      s.tick > 30,
+    flag: "scenario:guidedDepthLesson",
+    condition: (s) => !!s.sessionFlags["tutorial:firstKill"] && s.tick > 20,
     effects: [
-      { type: "SET_SESSION_FLAG", flag: "tutorial:readyForStealth" },
       { type: "TRANSCRIPT", lines: [
-        { text: "ORPHEUS: Preparing next training phase. Stand by.", tone: "info" },
+        { text: "ORPHEUS: Good kill. Now practice depth management.", tone: "info" },
+        { text: "ORPHEUS: Depth affects sonar range, battery drain, and detectability.", tone: "info" },
       ]},
     ],
   },
   {
-    id: "guided-stealth-lesson",
+    id: "guided-passive-lesson",
     zoneId: "tutorial-guided",
-    flag: "scenario:guidedStealthLesson",
-    condition: (s) =>
-      !!s.sessionFlags["tutorial:readyForStealth"] &&
-      !s.sessionFlags["scenario:guidedStealthLesson"] &&
-      s.tick > 40,
+    flag: "scenario:guidedPassiveLesson",
+    condition: (s) => !!s.sessionFlags["scenario:guidedDepthLesson"] && s.depthTransitionTicks < 20,
+    effects: [
+      { type: "TRANSCRIPT", lines: [
+        { text: "ORPHEUS: Good depth control. Now try passive sonar.", tone: "info" },
+        { text: "ORPHEUS: Passive mode lets you listen without broadcasting your position.", tone: "info" },
+      ]},
+    ],
+  },
+
+  // ── Phase 4: Stealth & Evasion ───────────────────────────────────────────────
+  {
+    id: "guided-stealth-setup",
+    zoneId: "tutorial-guided",
+    flag: "scenario:guidedStealthSetup",
+    condition: (s) => !!s.sessionFlags["scenario:guidedPassiveLesson"] && s.player.passiveSonar,
+    effects: [
+      { type: "SET_SESSION_FLAG", flag: "tutorial:readyForStealth" },
+      { type: "TRANSCRIPT", lines: [
+        { text: "ORPHEUS: Passive sonar engaged. Good.", tone: "info" },
+        { text: "ORPHEUS: Preparing evasion training. Stand by.", tone: "info" },
+      ]},
+    ],
+  },
+  {
+    id: "guided-destroyer-spawn",
+    zoneId: "tutorial-guided",
+    flag: "scenario:guidedDestroyerSpawn",
+    condition: (s) => !!s.sessionFlags["tutorial:readyForStealth"] && s.tick > 40,
     effects: [
       { type: "SPAWN_CONTACT", spec: {
         type: "destroyer", label: "Training Patrol DD-7", depth: "periscope",
-        behavior: "patrol", speed: 1.2, hp: 5, spawnMin: 55, spawnMax: 70,
-      }, nearPlayer: true, distance: { min: 55, max: 70 } },
-      { type: "SET_ALERT", delta: 25 },
+        behavior: "patrol", speed: 1.2, hp: 5, spawnMin: 50, spawnMax: 65,
+      }, nearPlayer: true, distance: { min: 50, max: 65 } },
+      { type: "SET_ALERT", delta: 30 },
       { type: "TRANSCRIPT", lines: [
-        { text: "ORPHEUS WARNING: Destroyer on training patrol sweep.", tone: "warning" },
-        { text: "ORPHEUS: Destroyers carry depth charges. Do NOT engage.", tone: "warning" },
-        { text: "ORPHEUS: Go silent (1), engage quiet running (Q), and let it pass.", tone: "info" },
+        { text: "ORPHEUS WARNING: Destroyer on patrol sweep. Active sonar detected.", tone: "warning" },
+        { text: "ORPHEUS: Do NOT engage. Destroyers carry depth charges.", tone: "warning" },
+        { text: "ORPHEUS: Go silent, deploy countermeasures, and evade.", tone: "info" },
       ]},
       { type: "CUE", cue: "proximity-alert" },
     ],
   },
   {
-    id: "guided-stealth-success",
+    id: "guided-quiet-success",
     zoneId: "tutorial-guided",
-    flag: "scenario:guidedStealthSuccess",
+    flag: "scenario:guidedQuietSuccess",
     condition: (s) => {
-      if (!s.sessionFlags["scenario:guidedStealthLesson"]) return false;
-      const destroyer = s.contacts.find(c => c.type === "destroyer" && c.alive);
-      if (!destroyer) return true;
-      const dx = s.player.x - destroyer.x;
-      const dy = s.player.y - destroyer.y;
-      return Math.sqrt(dx * dx + dy * dy) > 80;
+      if (!s.sessionFlags["scenario:guidedDestroyerSpawn"]) return false;
+      return s.behaviorProfile.quietCommands >= 1 && s.player.noise < 20;
     },
     effects: [
       { type: "TRANSCRIPT", lines: [
-        { text: "ORPHEUS: Destroyer has moved out of range. Well done.", tone: "info" },
-        { text: "ORPHEUS: Stealth is your most powerful weapon. Remember that.", tone: "info" },
+        { text: "ORPHEUS: Noise signature minimal. The destroyer hasn't detected us.", tone: "info" },
+        { text: "ORPHEUS: Now try deploying a decoy to draw its attention.", tone: "info" },
       ]},
     ],
   },
+  {
+    id: "guided-decoy-deployed",
+    zoneId: "tutorial-guided",
+    flag: "scenario:guidedDecoyDeployed",
+    condition: (s) => {
+      if (!s.sessionFlags["scenario:guidedQuietSuccess"]) return false;
+      return s.contacts.some(c => c.type === "decoy" && c.alive);
+    },
+    effects: [
+      { type: "TRANSCRIPT", lines: [
+        { text: "ORPHEUS: Decoy deployed. The destroyer is investigating the false contact.", tone: "info" },
+        { text: "ORPHEUS: Try a knuckle turn to create a noise disturbance behind you.", tone: "info" },
+      ]},
+    ],
+  },
+  {
+    id: "guided-knuckle-done",
+    zoneId: "tutorial-guided",
+    flag: "scenario:guidedKnuckleDone",
+    condition: (s) => {
+      if (!s.sessionFlags["scenario:guidedDecoyDeployed"]) return false;
+      return s.knuckles.length > 0;
+    },
+    effects: [
+      { type: "TRANSCRIPT", lines: [
+        { text: "ORPHEUS: Knuckle turn executed. The noise cloud is masking our turn.", tone: "info" },
+        { text: "ORPHEUS: Now try bottom sitting — settle on the ocean floor to minimize all signatures.", tone: "info" },
+      ]},
+    ],
+  },
+  {
+    id: "guided-bottom-sit",
+    zoneId: "tutorial-guided",
+    flag: "scenario:guidedBottomSit",
+    condition: (s) => {
+      if (!s.sessionFlags["scenario:guidedKnuckleDone"]) return false;
+      return s.player.bottomSitting === true;
+    },
+    effects: [
+      { type: "TRANSCRIPT", lines: [
+        { text: "ORPHEUS: Sitting on the bottom. All signatures near zero.", tone: "info" },
+        { text: "ORPHEUS: The destroyer is passing overhead. Hold position.", tone: "info" },
+      ]},
+    ],
+  },
+  {
+    id: "guided-emergency-lesson",
+    zoneId: "tutorial-guided",
+    flag: "scenario:guidedEmergencyLesson",
+    condition: (s) => {
+      if (!s.sessionFlags["scenario:guidedBottomSit"]) return false;
+      const destroyer = s.contacts.find(c => c.type === "destroyer" && c.alive);
+      if (!destroyer) return true;
+      return distanceTo(s.player, destroyer) > 70;
+    },
+    effects: [
+      { type: "TRANSCRIPT", lines: [
+        { text: "ORPHEUS: Destroyer has passed. Outstanding evasion work.", tone: "info" },
+        { text: "ORPHEUS: One final maneuver to practice — emergency blow.", tone: "info" },
+        { text: "ORPHEUS: Emergency blow is a last-resort rapid ascent. It's loud, but it saves lives.", tone: "info" },
+      ]},
+    ],
+  },
+  {
+    id: "guided-emergency-done",
+    zoneId: "tutorial-guided",
+    flag: "scenario:guidedEmergencyDone",
+    condition: (s) => {
+      if (!s.sessionFlags["scenario:guidedEmergencyLesson"]) return false;
+      return s.player.emergencyBlowTicks > 0 || s.player.depth === "surface";
+    },
+    effects: [
+      { type: "SET_SESSION_FLAG", flag: "tutorial:allTrainingComplete" },
+      { type: "TRANSCRIPT", lines: [
+        { text: "ORPHEUS: Emergency blow executed. Surfacing rapidly.", tone: "info" },
+        { text: "ORPHEUS: All training maneuvers complete. Proceed to extraction.", tone: "info" },
+      ]},
+      { type: "CUE", cue: "success" },
+    ],
+  },
+
+  // ── Phase 5: Extraction ──────────────────────────────────────────────────────
   {
     id: "guided-extraction-ready",
     zoneId: "tutorial-guided",
     flag: "scenario:guidedExtractionReady",
     condition: (s) => s.phase === "extraction",
     effects: [
-      { type: "MODIFY_PLAYER", battery: 10 },
+      { type: "MODIFY_PLAYER", battery: 15 },
       { type: "TRANSCRIPT", lines: [
-        { text: "ORPHEUS: All training objectives complete.", tone: "info" },
-        { text: "ORPHEUS: Navigate to the extraction point. It's marked on your radar.", tone: "info" },
-        { text: "ORPHEUS: Well done, Captain. You've earned this.", tone: "info" },
+        { text: "ORPHEUS: All training objectives complete. Outstanding performance.", tone: "info" },
+        { text: "ORPHEUS: Navigate to the extraction point — marked on your radar.", tone: "info" },
+        { text: "ORPHEUS: You've earned your command, Captain.", tone: "info" },
       ]},
     ],
   },
