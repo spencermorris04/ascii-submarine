@@ -314,6 +314,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     ],
     highlightGauge: "Hull",
     section: "orientation",
+    radarPrompt: { text: "READ YOUR GAUGES", subtext: "Hull, Battery, Noise — your lifeline", position: "top", style: "observe" },
     tacticalWhy: [
       "Hull at 0 ends the mission immediately.",
       "Battery powers movement and sensors. Noise above 35 starts making destroyers much easier to track you.",
@@ -328,6 +329,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     detail: ["A turns left, D turns right. Your heading is shown on the radar."],
     highlightKeys: ["a", "d"],
     section: "movement",
+    radarPrompt: { text: "PRESS A / D TO TURN", subtext: "Watch the compass needle move", position: "center", style: "action" },
     stuckHelp: [
       "Press the A key to turn left, or D to turn right.",
       "Look at your keyboard - A is turn left, D is turn right. Try either one.",
@@ -346,6 +348,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     ],
     highlightKeys: ["2"],
     section: "movement",
+    radarPrompt: { text: "PRESS 2 — STANDARD SPEED", subtext: "Balanced speed and noise", position: "center", style: "action" },
     stuckHelp: [
       "The number keys control speed. Press 2 for standard speed.",
       "Find the 2 key on your keyboard. Press it once.",
@@ -364,6 +367,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     highlightKeys: ["1"],
     highlightGauge: "Noise",
     section: "movement",
+    radarPrompt: { text: "PRESS 1 — SILENT SPEED", subtext: "Slower but much quieter", position: "center", style: "action" },
     tacticalWhy: `Silent speed helps you stay below the destroyer danger band around ${DESTROYER_NOISE_THRESHOLD} noise.`,
     allowedActions: ["TURN", "SET_SPEED"],
     completionCondition: (state) => state.player.speed === "silent",
@@ -377,6 +381,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     ],
     highlightKeys: ["space"],
     section: "combat",
+    radarPrompt: { text: "PRESS SPACE TO PING", subtext: "Reveals contacts — but reveals you too", position: "center", style: "action" },
     stuckHelp: [
       "Hit SPACE to send out a sonar ping.",
       "The long bar at the bottom of your keyboard. Press SPACE.",
@@ -394,6 +399,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     ],
     highlightGauge: "radar",
     section: "combat",
+    radarPrompt: { text: "CONTACT DETECTED", subtext: "A hostile submarine on your sonar", position: "top", style: "observe" },
     tacticalWhy: "A painted contact is the difference between hunting and guessing.",
     allowedActions: ["TURN", "SET_SPEED", "PING"],
     completionCondition: (state) => state.contacts.some((contact) => contact.revealedTicks > 0 && contact.alive),
@@ -408,6 +414,8 @@ export const GUIDED_STEPS: TutorialStep[] = [
     ],
     section: "combat",
     waypointTarget: "nearest-contact",
+    radarPrompt: { text: "CLOSE THE DISTANCE", subtext: "Get within torpedo range (72u)", position: "center", style: "action" },
+    radarArrow: { target: "nearest-contact", label: "TARGET" },
     stuckHelp: [
       "Turn with A/D to point toward the contact on radar, then use 2 to move.",
       "The radar marker is your target. Put it ahead of your bow.",
@@ -452,6 +460,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     ],
     highlightKeys: ["l"],
     section: "combat",
+    radarPrompt: { text: "PRESS L TO LOCK TARGET", subtext: "Begin targeting solution on the contact", position: "center", style: "action" },
     stuckHelp: [
       "Press the L key to start a targeting lock.",
       "Find L on your keyboard and press it once.",
@@ -473,6 +482,8 @@ export const GUIDED_STEPS: TutorialStep[] = [
     ],
     highlightGauge: "Torps",
     section: "combat",
+    radarPrompt: { text: "HOLD COURSE — LOCK BUILDING", subtext: "Watch lock progress reach 100%", position: "bottom", style: "observe" },
+    radarHighlight: { type: "gauge-callout", label: "LOCK %" },
     checkpoint: true,
     failureCondition: (previous, next) => {
       if (previous.lockProgress > 8 && next.lockProgress === 0 && next.targetId === null) {
@@ -519,6 +530,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     ],
     highlightKeys: ["f"],
     section: "combat",
+    radarPrompt: { text: "PRESS F — FIRE TORPEDO!", subtext: "Lock is complete. Take the shot.", position: "center", style: "action" },
     checkpoint: true,
     failureCondition: (previous, next) => {
       if (next.behaviorProfile.torpedoesFired > previous.behaviorProfile.torpedoesFired &&
@@ -566,10 +578,39 @@ export const GUIDED_STEPS: TutorialStep[] = [
     instruction: "Target destroyed. Well done, Captain.",
     detail: ["You've handled the shot. Now learn how to stay alive afterward."],
     section: "combat",
+    radarPrompt: { text: "TARGET DESTROYED!", subtext: "Direct hit. Well done, Captain.", position: "center", style: "observe" },
     tacticalWhy: "Winning the engagement is only half the job. Extraction is where sloppy captains get found.",
     allowedActions: "all",
     completionCondition: (state) => state.objective.subsDestroyed >= 1 || state.objective.boatsDestroyed >= 1,
     autoAdvanceDelay: 4,
+  },
+  {
+    id: "flank-speed",
+    instruction: "Press 3 for flank speed - fast but loud.",
+    detail: [
+      "Flank is your maximum speed. It drains battery quickly and raises noise.",
+      "Use it to close distance or flee, never to cruise.",
+    ],
+    highlightKeys: ["3"],
+    section: "movement",
+    radarPrompt: { text: "PRESS 3 — FLANK SPEED", subtext: "Maximum speed. Burns battery fast.", position: "center", style: "action" },
+    stuckHelp: [
+      "Press the 3 key for flank speed.",
+      "Find 3 on the number row and press it once.",
+    ],
+    tacticalWhy: "Flank speed closes gaps and breaks contacts, but the noise and battery cost mean it is a sprint, not a jog.",
+    allowedActions: "all",
+    completionCondition: (state) => state.player.speed === "flank",
+  },
+  {
+    id: "flank-speed-recover",
+    instruction: "Good. Now press 1 to drop back to silent.",
+    detail: ["Flank is loud. Return to silent speed before the noise draws attention."],
+    highlightKeys: ["1"],
+    section: "movement",
+    radarPrompt: { text: "PRESS 1 — GO SILENT", subtext: "Cut the noise before you are heard", position: "center", style: "action" },
+    allowedActions: "all",
+    completionCondition: (state) => state.player.speed === "silent",
   },
   {
     id: "depth-down",
@@ -581,6 +622,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     highlightKeys: ["["],
     highlightGauge: "Batt",
     section: "stealth",
+    radarPrompt: { text: "PRESS [ TO DIVE DEEPER", subtext: "Deeper = better sonar, more battery drain", position: "center", style: "action" },
     stuckHelp: [
       "Press the [ key to dive deeper. It is near the P key.",
       "Look right of the P key. [ changes depth.",
@@ -598,9 +640,28 @@ export const GUIDED_STEPS: TutorialStep[] = [
     detail: ["You can move freely between depth bands. Each one trades stealth, speed, and detection."],
     highlightKeys: ["]"],
     section: "stealth",
+    radarPrompt: { text: "PRESS ] TO ASCEND", subtext: "Return to previous depth", position: "center", style: "action" },
     tacticalWhy: "Depth control is not flavor. It is how you break solutions, dodge charges, and choose the terms of contact.",
     allowedActions: "all",
     completionCondition: (state) => state.player.depth === "deep",
+  },
+  {
+    id: "passive-sonar",
+    instruction: "Press P to toggle passive sonar.",
+    detail: [
+      "Passive sonar listens without emitting a ping.",
+      "You stay hidden but detection range is shorter.",
+    ],
+    highlightKeys: ["p"],
+    section: "stealth",
+    radarPrompt: { text: "PRESS P — PASSIVE SONAR", subtext: "Listen without pinging. Harder to detect.", position: "center", style: "action" },
+    stuckHelp: [
+      "Press P to enable passive sonar.",
+      "The P key toggles passive listening mode.",
+    ],
+    tacticalWhy: "Passive sonar lets you build a picture without announcing your position. Indispensable when hunters are close.",
+    allowedActions: "all",
+    completionCondition: (state) => state.player.passiveSonar === true,
   },
   {
     id: "quiet",
@@ -612,6 +673,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     highlightKeys: ["q"],
     highlightGauge: "Noise",
     section: "stealth",
+    radarPrompt: { text: "PRESS Q — QUIET RUNNING", subtext: "Cuts noise sharply for a few seconds", position: "center", style: "action" },
     stuckHelp: [
       "Press Q to activate quiet running. Watch your noise drop.",
       "The Q key dramatically cuts noise for a few seconds.",
@@ -624,6 +686,42 @@ export const GUIDED_STEPS: TutorialStep[] = [
     completionCondition: (state) => state.behaviorProfile.quietCommands >= 1,
   },
   {
+    id: "deploy-decoy",
+    instruction: "Press G to deploy a decoy.",
+    detail: [
+      "Decoys create a false contact that distracts enemy tracking.",
+      "Limited supply, so use them when it counts.",
+    ],
+    highlightKeys: ["g"],
+    section: "stealth",
+    radarPrompt: { text: "PRESS G — DEPLOY DECOY", subtext: "Decoys distract enemy tracking", position: "center", style: "action" },
+    stuckHelp: [
+      "Press G to drop a decoy behind you.",
+      "The G key deploys a decoy. Try it now.",
+    ],
+    tacticalWhy: "A decoy pulls a hunter's solution off you long enough to break contact or reposition.",
+    allowedActions: "all",
+    completionCondition: (state) => state.sessionFlags["tutorial:deployedDecoy"] === true || state.decoyCount < 2,
+  },
+  {
+    id: "bottom-sit",
+    instruction: "Press B to sit on the bottom.",
+    detail: [
+      "Bottom sitting stops all movement and cuts noise to zero.",
+      "You cannot move or change depth while sitting.",
+    ],
+    highlightKeys: ["b"],
+    section: "stealth",
+    radarPrompt: { text: "PRESS B — BOTTOM SIT", subtext: "Zero noise, zero movement. Wait for threats to pass.", position: "center", style: "action" },
+    stuckHelp: [
+      "Press B to settle the boat on the seabed.",
+      "The B key engages bottom sitting. Try it now.",
+    ],
+    tacticalWhy: "Bottom sitting makes you nearly invisible but completely immobile. Use it when running would get you killed.",
+    allowedActions: "all",
+    completionCondition: (state) => state.player.bottomSitting === true,
+  },
+  {
     id: "terminal-status",
     instruction: "Type 'status' in the terminal and press Enter.",
     detail: [
@@ -634,6 +732,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     expectedCommand: "status",
     commandValidator: (input) => validateExpectedCommand(input, "status"),
     section: "terminal",
+    radarPrompt: { text: "TYPE 'status' + ENTER", subtext: "Use the terminal below for intel queries", position: "bottom", style: "action" },
     stuckHelp: [
       "Click the input field at the bottom and type 'status', then press Enter.",
       "Type s-t-a-t-u-s in the terminal, then press Enter.",
@@ -661,6 +760,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     expectedCommand: "crew",
     commandValidator: (input) => validateExpectedCommand(input, "crew"),
     section: "crew",
+    radarPrompt: { text: "TYPE 'crew' + ENTER", subtext: "Open the crew roster panel", position: "bottom", style: "action" },
     stuckHelp: ["Type the word 'crew' in the terminal and press Enter."],
     tacticalWhy: "An unassigned crew wastes the boat's best modifiers. Sonar, weapons, helm, and reactor all improve when staffed.",
     allowedActions: "all",
@@ -677,6 +777,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     expectedCommand: ["assign"],
     commandValidator: validateCrewAssignCommand,
     section: "crew",
+    radarPrompt: { text: "ASSIGN CREW TO SONAR", subtext: "Type 'assign [name] sonar'", position: "bottom", style: "action" },
     stuckHelp: [
       "Type 'assign' followed by a crew member name and 'sonar'.",
       "Use the exact command pattern in the placeholder text.",
@@ -697,6 +798,42 @@ export const GUIDED_STEPS: TutorialStep[] = [
     completionCondition: (state) => state.crewRoster.members.some((member) => member.station !== null),
   },
   {
+    id: "knuckle-turn",
+    instruction: "Press K for a knuckle turn.",
+    detail: [
+      "A knuckle turn creates a noise cloud behind you that confuses enemy tracking.",
+      "Use it to break a lock when you are being chased.",
+    ],
+    highlightKeys: ["k"],
+    section: "evasion",
+    radarPrompt: { text: "PRESS K — KNUCKLE TURN", subtext: "Sharp turn creating noise cloud. Breaks enemy lock.", position: "center", style: "action" },
+    stuckHelp: [
+      "Press K to execute a knuckle turn.",
+      "The K key performs a sharp turn and creates a noise cloud.",
+    ],
+    tacticalWhy: "A knuckle leaves a turbulent wake that masks your new heading. Hunters lose their track in the noise.",
+    allowedActions: "all",
+    completionCondition: (state) => state.knuckles.length > 0 || state.sessionFlags["tutorial:knuckleTurn"] === true,
+  },
+  {
+    id: "emergency-blow",
+    instruction: "Press E for emergency blow.",
+    detail: [
+      "Emergency blow is a rapid ascent to the surface.",
+      "Extremely loud but can save your life when nothing else will.",
+    ],
+    highlightKeys: ["e"],
+    section: "evasion",
+    radarPrompt: { text: "PRESS E — EMERGENCY BLOW", subtext: "Rapid ascent. Last resort — extremely loud.", position: "center", style: "warning" },
+    stuckHelp: [
+      "Press E to trigger an emergency blow.",
+      "The E key performs a rapid emergency ascent.",
+    ],
+    tacticalWhy: "Emergency blow trades all stealth for immediate depth change. Use it only when staying deep means dying.",
+    allowedActions: "all",
+    completionCondition: (state) => state.player.emergencyBlowTicks > 0 || state.player.depth === "surface",
+  },
+  {
     id: "stealth-test",
     instruction: "Destroyer detected. Go silent (1) and quiet (Q) to evade.",
     detail: [
@@ -705,6 +842,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     ],
     highlightKeys: ["1", "q"],
     section: "evasion",
+    radarPrompt: { text: "DESTROYER DETECTED — EVADE!", subtext: "Go silent (1) and quiet (Q). Do NOT engage.", position: "top", style: "warning" },
     checkpoint: true,
     failureCondition: (previous, next) => {
       if (next.player.hull < previous.player.hull) {
@@ -766,6 +904,8 @@ export const GUIDED_STEPS: TutorialStep[] = [
     ],
     waypointTarget: "extraction",
     section: "extraction",
+    radarPrompt: { text: "NAVIGATE TO EXTRACTION", subtext: "Head to the marked point on radar", position: "center", style: "action" },
+    radarArrow: { target: "extraction", label: "EXTRACT" },
     stuckHelp: [
       "Look for the green arrow on radar and steer toward it.",
       "The EXT marker shows where to go. Use A/D and speed 2.",
@@ -779,6 +919,7 @@ export const GUIDED_STEPS: TutorialStep[] = [
     instruction: "Mission complete. Outstanding work, Captain.",
     detail: [],
     section: "extraction",
+    radarPrompt: { text: "MISSION COMPLETE", subtext: "Outstanding work, Captain.", position: "center", style: "observe" },
     tacticalWhy: "Training ends here. The next patrol will not wait for you to be ready.",
     allowedActions: "all",
     completionCondition: (state) => state.phase === "complete",

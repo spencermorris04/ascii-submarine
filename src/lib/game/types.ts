@@ -748,6 +748,31 @@ export interface TutorialStep {
   minTick?: number;
   /** Waypoint target for radar marker: "nearest-contact" | "extraction" */
   waypointTarget?: "nearest-contact" | "extraction";
+  /** Large text overlay shown on the radar display during this step */
+  radarPrompt?: RadarPrompt;
+  /** Animated arrow pointing to a key element on the radar */
+  radarArrow?: RadarArrow;
+  /** Pulsing highlight ring or zone on the radar */
+  radarHighlight?: RadarHighlight;
+}
+
+export interface RadarPrompt {
+  text: string;
+  subtext?: string;
+  position?: "top" | "center" | "bottom";
+  style?: "action" | "observe" | "warning";
+}
+
+export interface RadarArrow {
+  target: "nearest-contact" | "extraction" | "gauge" | "bearing";
+  label?: string;
+  gaugeName?: string;
+}
+
+export interface RadarHighlight {
+  type: "contact-ring" | "zone" | "depth-indicator" | "gauge-callout";
+  pulseSpeed?: number;
+  label?: string;
 }
 
 export type TutorialSection = "orientation" | "movement" | "combat" | "stealth" | "terminal" | "crew" | "evasion" | "extraction";
@@ -771,6 +796,9 @@ export interface TutorialStepOverride {
   autoAdvanceDelay?: number;
   minTick?: number;
   waypointTarget?: "nearest-contact" | "extraction";
+  radarPrompt?: RadarPrompt;
+  radarArrow?: RadarArrow;
+  radarHighlight?: RadarHighlight;
 }
 
 export interface TutorialCommandValidationResult {
